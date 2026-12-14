@@ -1,26 +1,55 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-manrope);
+  --font-display: var(--font-manrope);
+  --font-hero: var(--font-instrument);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@theme {
+  --font-category: "Mongolian Baiti", "Times New Roman", serif;
+  /* Brand: royal blue from the logo, yellow as a sparing accent, white & paper surfaces. */
+  --color-royal-50: #f0f1fb;
+  --color-royal-100: #e1e3f6;
+  --color-royal-300: #9ea2dc;
+  --color-royal-500: #4a4fc4;
+  --color-royal-700: #2e3092;
+  --color-royal-800: #222470;
+  --color-royal-900: #16184d;
+  --color-royal-950: #0b0c2a;
+  --color-sun-400: #fff200;
+  --color-sun-500: #f2d600;
+  --color-paper: #f5f4f0;
+  --color-ink: #0b0c24;
+}
+
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: #ffffff;
+  color: var(--color-ink);
+}
+
+::selection {
+  background: var(--color-sun-400);
+  color: var(--color-royal-950);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
 }

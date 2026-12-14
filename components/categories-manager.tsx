@@ -1,0 +1,271 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import { HugeiconsIcon } from "@hugeicons/react";
+import {
+  Add01Icon,
+  ArrowUpRight01Icon,
+  Cancel01Icon,
+  Delete02Icon,
+  NoteEditIcon,
+  Search01Icon,
+  Tick02Icon,
+} from "@hugeicons/core-free-icons";
+import { CategoryCreator } from "@/components/category-creator";
+import { useAdmin } from "@/lib/admin-store";
+import type { AdminCategory } from "@/lib/catalog-seed";
+
+export function CategoriesManager() {
+  const { ready, categories, products, addCategory, updateCategory, deleteCategory } = useAdmin();
+
+  const [query, setQuery] = useState("");
+  const [showCreator, setShowCreator] = useState(false);
+  const [editingHandle, setEditingHandle] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editNote, setEditNote] = useState("");
+  const [bannerError, setBannerError] = useState("");
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return categories;
+    return categories.filter((c) => `${c.title} ${c.handle} ${c.note}`.toLowerCase().includes(q));
+  }, [categories, query]);
+
+  const startEdit = (cat: AdminCategory) => {
+    setEditingHandle(cat.handle);
+    setEditTitle(cat.title);
+    setEditNote(cat.note);
+    setBannerError("");
+  };
+
+  const saveEdit = (handle: string) => {
+    const res = updateCategory(handle, { title: editTitle, note: editNote });
+    if (!res.ok) {
+      setBannerError(res.error ?? "Could not update category.");
+      return;
+    }
+    setEditingHandle(null);
+    setBannerError("");
+  };
+
+  const handleDelete = (handle: string) => {
+    const res = deleteCategory(handle);
+    if (!res.ok) {
+      setBannerError(res.error ?? "Could not delete category.");
+      return;
+    }
+    if (editingHandle === handle) setEditingHandle(null);
+    setBannerError("");
+  };
+
+  return (
+    <div className="mx-auto max-w-360 space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-ink/8 pb-6">
+        <div>
+          <p className="text-xs font-medium text-ink/45">Product</p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">Categories</h1>
+          <p className="mt-1 text-sm text-ink/55">
+            Create, rename, and organize all {categories.length} storefront cloth categories.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setShowCreator((v) => !v);
+            setBannerError("");
+          }}
+          className="inline-flex h-10 items-center gap-2 rounded-lg bg-ink px-4 text-xs font-medium text-white transition hover:bg-ink/85"
+        >
+          <HugeiconsIcon icon={showCreator ? Cancel01Icon : Add01Icon} size={15} strokeWidth={1.8} />
+          {showCreator ? "Close" : "Add category"}
+        </button>
+      </div>
+
+      {showCreator && (
+        <CategoryCreator
+          existingCategories={categories}
+          onAdd={(input) => {
+            addCategory(input);
+            setShowCreator(false);
+            setBannerError("");
+          }}
+          onCancel={() => setShowCreator(false)}
+        />
+      )}
+
+      {/* Search toolbar */}
+      <div className="flex flex-col gap-3 rounded-xl border border-ink/8 bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative min-w-0 flex-1">
+          <HugeiconsIcon
+            icon={Search01Icon}
+            size={16}
+            strokeWidth={1.6}
+            className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink/45"
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search categories by name, handle, or fabric note…"
+            aria-label="Search categories"
+            className="h-9 w-full rounded-lg border border-ink/12 bg-[#fafafa] pl-9 pr-4 text-sm text-ink outline-none focus:border-ink [&::-webkit-search-cancel-button]:hidden"
+          />
+        </div>
+
+        <Link
+          href="/products"
+          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-ink/12 bg-white px-3.5 text-xs font-medium text-ink/75 transition hover:border-ink/35 hover:text-ink"
+        >
+          Manage products <HugeiconsIcon icon={ArrowUpRight01Icon} size={14} strokeWidth={1.6} />
+        </Link>
+      </div>
+
+      {bannerError && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
+          <span>{bannerError}</span>
+          <button type="button" onClick={() => setBannerError("")} aria-label="Dismiss error" className="text-red-500 hover:text-red-700">
+            <HugeiconsIcon icon={Cancel01Icon} size={14} strokeWidth={1.8} />
+          </button>
+        </div>
+      )}
+
+      {!ready ? (
+        <div className="h-64 animate-pulse rounded-xl bg-white" aria-label="Loading categories" />
+      ) : filtered.length === 0 ? (
+        <div className="rounded-xl border border-ink/8 bg-white px-6 py-14 text-center">
+          <p className="text-lg font-semibold text-ink">No matching categories</p>
+          <p className="mt-1 text-sm text-ink/50">Try another search or create a new category above.</p>
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-ink/8 bg-white">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-160 border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-ink/8 bg-[#fafafa] text-xs font-medium text-ink/50">
+                  <th className="w-14 px-5 py-3.5 font-medium">#</th>
+                  <th className="px-4 py-3.5 font-medium">Category</th>
+                  <th className="px-4 py-3.5 font-medium">Fabric / style note</th>
+                  <th className="px-4 py-3.5 font-medium">Products</th>
+                  <th className="px-5 py-3.5 text-right font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-ink/6">
+                {filtered.map((cat, idx) => {
+                  const productCount = products.filter((p) => p.category === cat.title).length;
+                  const activeCount = products.filter((p) => p.category === cat.title && p.active).length;
+                  const isEditing = editingHandle === cat.handle;
+
+                  return (
+                    <tr key={cat.handle} className="transition hover:bg-[#fafafa]">
+                      <td className="px-5 py-3.5 text-xs tabular-nums text-ink/40">
+                        {String(idx + 1).padStart(2, "0")}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        {isEditing ? (
+                          <input
+                            type="text"
+                            aria-label="Category name"
+                            value={editTitle}
+                            onChange={(e) => setEditTitle(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                saveEdit(cat.handle);
+                              } else if (e.key === "Escape") {
+                                setEditingHandle(null);
+                              }
+                            }}
+                            className="h-9 w-full min-w-48 rounded-lg border border-ink/20 bg-white px-3 text-sm font-medium text-ink outline-none focus:border-ink"
+                          />
+                        ) : (
+                          <div>
+                            <p className="font-medium text-ink">{cat.title}</p>
+                            <p className="mt-0.5 font-mono text-[11px] text-ink/40">/{cat.handle}</p>
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        {isEditing ? (
+                          <input
+                            type="text"
+                            aria-label="Fabric or style note"
+                            value={editNote}
+                            onChange={(e) => setEditNote(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                saveEdit(cat.handle);
+                              } else if (e.key === "Escape") {
+                                setEditingHandle(null);
+                              }
+                            }}
+                            className="h-9 w-full min-w-44 rounded-lg border border-ink/20 bg-white px-3 text-xs text-ink outline-none focus:border-ink"
+                          />
+                        ) : (
+                          <p className="text-xs text-ink/60">{cat.note}</p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <span className="inline-flex items-center gap-1.5 rounded-md border border-ink/10 bg-[#fafafa] px-2.5 py-1 text-xs font-medium tabular-nums text-ink/75">
+                          {productCount} {productCount === 1 ? "style" : "styles"}
+                          <span className="text-ink/35">·</span>
+                          <span className="text-ink/50">{activeCount} active</span>
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {isEditing ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => saveEdit(cat.handle)}
+                                aria-label={`Save ${cat.title}`}
+                                className="inline-flex h-8 items-center gap-1 rounded-md bg-ink px-2.5 text-xs font-medium text-white transition hover:bg-ink/85"
+                              >
+                                <HugeiconsIcon icon={Tick02Icon} size={13} strokeWidth={2} /> Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingHandle(null)}
+                                aria-label="Cancel edit"
+                                className="flex size-8 items-center justify-center rounded-md border border-ink/12 text-ink/55 transition hover:border-ink/35 hover:text-ink"
+                              >
+                                <HugeiconsIcon icon={Cancel01Icon} size={14} strokeWidth={1.7} />
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => startEdit(cat)}
+                                aria-label={`Edit ${cat.title}`}
+                                className="flex size-8 items-center justify-center rounded-md border border-ink/12 text-ink/65 transition hover:border-ink/35 hover:text-ink"
+                              >
+                                <HugeiconsIcon icon={NoteEditIcon} size={15} strokeWidth={1.6} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(cat.handle)}
+                                aria-label={`Delete ${cat.title}`}
+                                className="flex size-8 items-center justify-center rounded-md border border-ink/12 text-ink/45 transition hover:border-red-600 hover:text-red-600"
+                              >
+                                <HugeiconsIcon icon={Delete02Icon} size={15} strokeWidth={1.6} />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
