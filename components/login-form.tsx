@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -8,10 +8,13 @@ import { SquareLock02Icon, ViewIcon, ViewOffIcon } from "@hugeicons/core-free-ic
 import { Wordmark } from "@/components/wordmark";
 import { sanitizeRedirectPath } from "@/lib/auth";
 
+const emptySubscribe = () => () => {};
+
 export function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const nextPath = sanitizeRedirectPath(searchParams.get("next"));
+  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -50,12 +53,6 @@ export function LoginForm() {
     }
   };
 
-  const fillDemo = () => {
-    setEmail("admin@protees.in");
-    setPassword("protees@admin");
-    setError("");
-  };
-
   return (
     <main className="flex min-h-screen flex-col items-center justify-center bg-[#fafafa] px-4 py-12 text-ink">
       <div className="w-full max-w-md space-y-6">
@@ -82,7 +79,8 @@ export function LoginForm() {
             Enter your owner credentials to manage catalog products, categories, fabric shades, and WhatsApp orders.
           </p>
 
-          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+          {mounted ? (
+            <form onSubmit={handleSubmit} className="mt-6 space-y-4">
             <div>
               <label htmlFor="login-email" className="text-xs font-medium text-ink/65">
                 Admin email
@@ -93,7 +91,7 @@ export function LoginForm() {
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@protees.in"
+                placeholder="Enter admin email"
                 className="mt-1.5 h-10 w-full rounded-lg border border-ink/15 bg-white px-3.5 text-sm text-ink outline-none transition placeholder:text-ink/35 focus:border-ink"
               />
             </div>
@@ -137,20 +135,13 @@ export function LoginForm() {
               {loading ? "Signing in..." : "Sign in"}
             </button>
           </form>
-
-          <div className="mt-6 flex items-center justify-between gap-3 rounded-xl border border-ink/8 bg-[#fafafa] px-3.5 py-3 text-xs">
-            <div className="min-w-0">
-              <p className="font-medium text-ink/75">Default local credentials</p>
-              <p className="mt-0.5 truncate font-mono text-[11px] text-ink/50">admin@protees.in · protees@admin</p>
+          ) : (
+            <div className="mt-6 space-y-4" aria-hidden="true">
+              <div className="h-16 animate-pulse rounded-lg bg-paper/60" />
+              <div className="h-16 animate-pulse rounded-lg bg-paper/60" />
+              <div className="h-10 animate-pulse rounded-lg bg-paper/80" />
             </div>
-            <button
-              type="button"
-              onClick={fillDemo}
-              className="shrink-0 rounded-md border border-ink/12 bg-white px-2.5 py-1 text-[11px] font-medium text-ink/75 transition hover:border-ink/35 hover:text-ink"
-            >
-              Fill
-            </button>
-          </div>
+          )}
         </section>
       </div>
     </main>

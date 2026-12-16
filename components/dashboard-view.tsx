@@ -28,19 +28,25 @@ import { rupee, type RecentWhatsAppOrder } from "@/lib/catalog-seed";
 const STATUS_DOT: Record<RecentWhatsAppOrder["status"], string> = {
   Confirmed: "bg-royal-700",
   Dispatched: "bg-emerald-600",
+  Delivered: "bg-emerald-700",
   "Pending Chat": "bg-amber-500",
+  Cancelled: "bg-ink/35",
+  Expired: "bg-red-500",
 };
 
 const ORDER_STATUS_ITEMS: Array<{ value: RecentWhatsAppOrder["status"]; label: string }> = [
   { value: "Pending Chat", label: "Pending Chat" },
   { value: "Confirmed", label: "Confirmed" },
   { value: "Dispatched", label: "Dispatched" },
+  { value: "Delivered", label: "Delivered" },
+  { value: "Cancelled", label: "Cancelled" },
+  { value: "Expired", label: "Expired" },
 ];
 
 type OrderFilter = "all" | RecentWhatsAppOrder["status"];
 
 export function DashboardView() {
-  const { ready, products, categories, shades, settings, orders, updateOrderStatus } = useAdmin();
+  const { ready, products, categories, shades, settings, orders, ordersSummary, updateOrderStatus } = useAdmin();
   const [orderFilter, setOrderFilter] = useState<OrderFilter>("all");
 
   const metrics = useMemo(() => {
@@ -57,11 +63,14 @@ export function DashboardView() {
       ? (products.reduce((sum, p) => sum + p.rating, 0) / products.length).toFixed(1)
       : "—";
 
-    const ordersVolume = orders.reduce((sum, o) => sum + o.total, 0);
-    const avgOrderValue = orders.length ? Math.round(ordersVolume / orders.length) : 0;
+    const confirmedRevenue = ordersSummary.confirmedRevenue;
+    const avgOrderValue = ordersSummary.averageConfirmedOrderValue;
     const pendingOrders = orders.filter((o) => o.status === "Pending Chat");
     const confirmedOrders = orders.filter((o) => o.status === "Confirmed");
     const dispatchedOrders = orders.filter((o) => o.status === "Dispatched");
+    const deliveredOrders = orders.filter((o) => o.status === "Delivered");
+    const cancelledOrders = orders.filter((o) => o.status === "Cancelled");
+    const expiredOrders = orders.filter((o) => o.status === "Expired");
     const upiVolume = orders.filter((o) => o.payment === "UPI on WhatsApp").reduce((sum, o) => sum + o.total, 0);
     const codVolume = orders.filter((o) => o.payment === "Cash on Delivery").reduce((sum, o) => sum + o.total, 0);
 
@@ -79,18 +88,22 @@ export function DashboardView() {
       avgDiscount,
       totalReviews,
       avgRating,
-      ordersVolume,
+      ordersVolume: confirmedRevenue,
+      pendingChatVolume: ordersSummary.pendingChatVolume,
       avgOrderValue,
-      pendingCount: pendingOrders.length,
-      confirmedCount: confirmedOrders.length,
-      dispatchedCount: dispatchedOrders.length,
+      pendingCount: ordersSummary.countsByStatus["Pending Chat"] ?? pendingOrders.length,
+      confirmedCount: ordersSummary.countsByStatus.Confirmed ?? confirmedOrders.length,
+      dispatchedCount: ordersSummary.countsByStatus.Dispatched ?? dispatchedOrders.length,
+      deliveredCount: ordersSummary.countsByStatus.Delivered ?? deliveredOrders.length,
+      cancelledCount: ordersSummary.countsByStatus.Cancelled ?? cancelledOrders.length,
+      expiredCount: ordersSummary.countsByStatus.Expired ?? expiredOrders.length,
       upiVolume,
       codVolume,
       uncoveredShades,
       emptyCategories,
       topPerformers,
     };
-  }, [products, categories, shades, orders]);
+  }, [products, categories, shades, orders, ordersSummary]);
 
   const filteredOrders = useMemo(
     () => (orderFilter === "all" ? orders : orders.filter((o) => o.status === orderFilter)),
@@ -132,6 +145,9 @@ export function DashboardView() {
     "Pending Chat": metrics.pendingCount,
     Confirmed: metrics.confirmedCount,
     Dispatched: metrics.dispatchedCount,
+    Delivered: metrics.deliveredCount,
+    Cancelled: metrics.cancelledCount,
+    Expired: metrics.expiredCount,
   };
 
   const buildOrderReplyUrl = (order: RecentWhatsAppOrder) => {
@@ -226,7 +242,7 @@ export function DashboardView() {
 
           {/* Order status filter tabs */}
           <div className="mt-4 flex flex-wrap gap-1.5">
-            {(["all", "Pending Chat", "Confirmed", "Dispatched"] as const).map((tab) => {
+            {(["all", "Pending Chat", "Confirmed", "Dispatched", "Delivered", "Expired"] as const).map((tab) => {
               const active = orderFilter === tab;
               return (
                 <button

@@ -3,8 +3,10 @@
 import { useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Add01Icon, Cancel01Icon, CheckmarkCircle01Icon, WhatsappIcon } from "@hugeicons/core-free-icons";
+import { AdminCredentialsCard } from "@/components/admin-credentials-card";
 import { CategoryCreator } from "@/components/category-creator";
 import { ShadeCreator } from "@/components/shade-creator";
+import { ActionTooltip } from "@/components/ui/tooltip";
 import { useAdmin } from "@/lib/admin-store";
 import { type StoreSettings } from "@/lib/catalog-seed";
 
@@ -230,7 +232,7 @@ export function SettingsView() {
           <p className="text-xs font-medium text-ink/45">Configuration</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">Store settings</h1>
           <p className="mt-1 text-sm text-ink/55">
-            Brand identity, WhatsApp Business checkout details, shipping thresholds, and catalog defaults.
+            Brand identity, WhatsApp Business checkout details, admin credentials, and catalog defaults.
           </p>
         </div>
 
@@ -247,7 +249,10 @@ export function SettingsView() {
         <div className="h-72 animate-pulse rounded-xl bg-white" aria-label="Loading settings" />
       ) : (
         <div className="grid gap-6 lg:grid-cols-[1.3fr_0.7fr]">
-          <SettingsForm key={ready ? "ready" : "ssr"} settings={settings} onSave={updateSettings} />
+          <div className="space-y-6">
+            <SettingsForm key={ready ? "ready" : "ssr"} settings={settings} onSave={updateSettings} />
+            <AdminCredentialsCard />
+          </div>
 
           <aside className="space-y-6">
             <div className="rounded-xl border border-ink/8 bg-white p-6">
@@ -326,15 +331,16 @@ export function SettingsView() {
                       <span className="min-w-0 truncate text-xs font-medium text-ink">{s.name}</span>
                     </span>
                     {shades.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => removeShade(s.name)}
-                        aria-label={`Remove ${s.name} color`}
-                        title={`Remove ${s.name}`}
-                        className="flex size-5 shrink-0 items-center justify-center rounded text-ink/35 transition hover:text-red-600 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
-                      >
-                        <HugeiconsIcon icon={Cancel01Icon} size={12} strokeWidth={2} />
-                      </button>
+                      <ActionTooltip label={`Remove ${s.name}`}>
+                        <button
+                          type="button"
+                          onClick={() => removeShade(s.name)}
+                          aria-label={`Remove ${s.name} color`}
+                          className="flex size-5 shrink-0 items-center justify-center rounded text-ink/35 transition hover:text-red-600 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+                        >
+                          <HugeiconsIcon icon={Cancel01Icon} size={12} strokeWidth={2} />
+                        </button>
+                      </ActionTooltip>
                     )}
                   </li>
                 ))}

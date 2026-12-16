@@ -50,15 +50,24 @@ async function getHmacKey() {
   return crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 }
 
+export function getDefaultAdminAccount() {
+  return {
+    email: getAdminEmail(),
+    password: getAdminPassword(),
+    name: "Protees Admin",
+    hasEnvOverride: Boolean(process.env.ADMIN_EMAIL || process.env.ADMIN_PASSWORD),
+  };
+}
+
 export function verifyCredentials(email: string, password: string): boolean {
   const normalizedEmail = email.trim().toLowerCase();
   return normalizedEmail === getAdminEmail() && password === getAdminPassword();
 }
 
-export async function createSessionToken(email: string): Promise<string> {
+export async function createSessionToken(email: string, name = "Protees Admin"): Promise<string> {
   const payload: AdminSessionPayload = {
     email: email.trim().toLowerCase(),
-    name: "Protees Admin",
+    name: name.trim() || "Protees Admin",
     exp: Date.now() + SESSION_MAX_AGE_SECONDS * 1000,
   };
   const encodedPayload = bytesToBase64Url(new TextEncoder().encode(JSON.stringify(payload)));

@@ -1,11 +1,17 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import { usePathname } from "next/navigation";
 import {
   FABRIC_SHADES,
-  RECENT_ORDERS,
   SEED_CATEGORIES,
-  SEED_PRODUCTS,
   SEED_SETTINGS,
   type AdminCategory,
   type AdminProduct,
@@ -14,269 +20,410 @@ import {
   type Swatch,
 } from "./catalog-seed";
 
+export type OrdersSummary = {
+  totalOrders: number;
+  confirmedRevenue: number;
+  pendingChatVolume: number;
+  averageConfirmedOrderValue: number;
+  countsByStatus: Record<RecentWhatsAppOrder["status"], number>;
+};
+
 export type AdminState = {
   products: AdminProduct[];
   categories: AdminCategory[];
   shades: Swatch[];
   settings: StoreSettings;
   orders: RecentWhatsAppOrder[];
+  ordersSummary: OrdersSummary;
 };
+
+type ActionResult = Promise<{ ok: boolean; error?: string }>;
 
 type AdminContextValue = {
   ready: boolean;
+  syncError: string;
   products: AdminProduct[];
   categories: AdminCategory[];
   shades: Swatch[];
   settings: StoreSettings;
   orders: RecentWhatsAppOrder[];
-  addProduct: (product: AdminProduct) => void;
-  updateProduct: (slug: string, next: AdminProduct) => void;
-  deleteProduct: (slug: string) => void;
-  duplicateProduct: (slug: string) => void;
-  toggleProductActive: (slug: string) => void;
-  addCategory: (category: { title: string; note?: string }) => AdminCategory;
-  updateCategory: (handle: string, patch: { title: string; note?: string }) => { ok: boolean; error?: string };
-  deleteCategory: (handle: string) => { ok: boolean; error?: string };
-  addShade: (shade: Swatch) => void;
-  removeShade: (name: string) => void;
-  updateSettings: (patch: Partial<StoreSettings>) => void;
-  updateOrderStatus: (id: string, status: RecentWhatsAppOrder["status"]) => void;
-  resetAll: () => void;
+  ordersSummary: OrdersSummary;
+  addProduct: (product: AdminProduct) => Promise<void>;
+  updateProduct: (slug: string, next: AdminProduct) => Promise<void>;
+  deleteProduct: (slug: string) => Promise<void>;
+  duplicateProduct: (slug: string) => Promise<void>;
+  toggleProductActive: (slug: string) => Promise<void>;
+  addCategory: (category: { title: string; note?: string }) => Promise<AdminCategory | null>;
+  updateCategory: (handle: string, patch: { title: string; note?: string }) => ActionResult;
+  deleteCategory: (handle: string) => ActionResult;
+  addShade: (shade: Swatch) => Promise<void>;
+  removeShade: (name: string) => Promise<void>;
+  updateSettings: (patch: Partial<StoreSettings>) => Promise<void>;
+  updateOrderStatus: (id: string, status: RecentWhatsAppOrder["status"]) => Promise<void>;
+  resetAll: () => Promise<void>;
 };
 
-const STORAGE_KEY = "protees-admin-state";
+const EMPTY_SUMMARY: OrdersSummary = {
+  totalOrders: 0,
+  confirmedRevenue: 0,
+  pendingChatVolume: 0,
+  averageConfirmedOrderValue: 0,
+  countsByStatus: {
+    "Pending Chat": 0,
+    Confirmed: 0,
+    Dispatched: 0,
+    Delivered: 0,
+    Cancelled: 0,
+    Expired: 0,
+  },
+};
 
-const DEFAULT_STATE: AdminState = {
-  products: SEED_PRODUCTS,
+const INITIAL_STATE: AdminState = {
+  products: [],
   categories: SEED_CATEGORIES,
   shades: FABRIC_SHADES,
   settings: SEED_SETTINGS,
-  orders: RECENT_ORDERS,
+  orders: [],
+  ordersSummary: EMPTY_SUMMARY,
 };
 
-let cache: AdminState | null = null;
-const listeners = new Set<() => void>();
+type BackendOrderDto = {
+  orderId: string;
+  customer: { name: string; phone: string };
+  address?: { city?: string };
+  items: Array<{ name: string; size: string; qty: number }>;
+  total: number;
+  note?: string;
+  status: RecentWhatsAppOrder["status"];
+  createdAt: string;
+};
 
-function read(): AdminState {
+function formatOrderDate(iso: string): string {
   try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
-    if (!raw || typeof raw !== "object") return DEFAULT_STATE;
-    const s = raw as Partial<AdminState>;
-    return {
-      products: Array.isArray(s.products) && s.products.length > 0 ? s.products : DEFAULT_STATE.products,
-      categories: Array.isArray(s.categories) && s.categories.length > 0 ? s.categories : DEFAULT_STATE.categories,
-      shades: Array.isArray(s.shades) && s.shades.length > 0 ? s.shades : DEFAULT_STATE.shades,
-      settings: s.settings && typeof s.settings === "object" ? { ...DEFAULT_STATE.settings, ...s.settings } : DEFAULT_STATE.settings,
-      orders: Array.isArray(s.orders) && s.orders.length > 0 ? s.orders : DEFAULT_STATE.orders,
-    };
+    return new Intl.DateTimeFormat("en-IN", {
+      day: "numeric",
+      month: "short",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(new Date(iso));
   } catch {
-    return DEFAULT_STATE;
+    return iso;
   }
 }
 
-const getSnapshot = () => (cache ??= read());
-const getServerSnapshot = () => DEFAULT_STATE;
-
-function write(next: AdminState) {
-  cache = next;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {}
-  listeners.forEach((l) => l());
-}
-
-function subscribe(onChange: () => void) {
-  listeners.add(onChange);
-  const onStorage = (e: StorageEvent) => {
-    if (e.key !== STORAGE_KEY) return;
-    cache = read();
-    onChange();
-  };
-  window.addEventListener("storage", onStorage);
-  return () => {
-    listeners.delete(onChange);
-    window.removeEventListener("storage", onStorage);
+function mapBackendOrder(o: BackendOrderDto): RecentWhatsAppOrder {
+  return {
+    id: o.orderId,
+    customer: o.customer?.name || "Customer",
+    phone: o.customer?.phone,
+    city: o.address?.city || "India",
+    itemsSummary:
+      o.items?.map((i) => `${i.name} (${i.size}) × ${i.qty}`).join(", ") || "Order items",
+    total: o.total,
+    payment: o.note?.toLowerCase().includes("cod") ? "Cash on Delivery" : "UPI on WhatsApp",
+    status: o.status,
+    date: formatOrderDate(o.createdAt),
   };
 }
 
-const noop = () => () => {};
+async function proxyJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`/api/proxy${path}`, {
+    ...init,
+    headers: {
+      ...(init?.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+      ...(init?.headers ?? {}),
+    },
+    cache: "no-store",
+  });
+  const payload = (await res.json().catch(() => ({}))) as T & {
+    success?: boolean;
+    message?: string;
+    error?: unknown;
+  };
+  if (!res.ok) {
+    const errObj =
+      payload.error && typeof payload.error === "object"
+        ? (payload.error as { message?: string })
+        : null;
+    const msg =
+      (typeof payload.message === "string" && payload.message) ||
+      (typeof payload.error === "string" && payload.error) ||
+      errObj?.message ||
+      `Request failed (${res.status})`;
+    throw new Error(msg);
+  }
+  return payload;
+}
+
 const AdminContext = createContext<AdminContextValue | null>(null);
 
 export function AdminProvider({ children }: { children: React.ReactNode }) {
-  const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  const ready = useSyncExternalStore(noop, () => true, () => false);
+  const pathname = usePathname();
+  const [state, setState] = useState<AdminState>(INITIAL_STATE);
+  const [ready, setReady] = useState(false);
+  const [syncError, setSyncError] = useState("");
 
-  const addProduct = useCallback((product: AdminProduct) => {
-    const cur = getSnapshot();
-    const uniqueSlug = cur.products.some((p) => p.slug === product.slug) ? `${product.slug}-${Date.now().toString(36)}` : product.slug;
-    write({ ...cur, products: [{ ...product, slug: uniqueSlug }, ...cur.products] });
-  }, []);
+  const loadAll = useCallback(async () => {
+    try {
+      const [prodRes, catRes, shadeRes, settingsRes, ordersRes, summaryRes] = await Promise.all([
+        proxyJson<{ data: AdminProduct[] }>("/products?limit=100"),
+        proxyJson<{ data: AdminCategory[] }>("/categories"),
+        proxyJson<{ data: Swatch[] }>("/shades"),
+        proxyJson<{ data: StoreSettings }>("/settings"),
+        proxyJson<{ data: BackendOrderDto[] }>("/orders?limit=50"),
+        proxyJson<{ data: OrdersSummary }>("/orders/summary"),
+      ]);
 
-  const updateProduct = useCallback((slug: string, next: AdminProduct) => {
-    const cur = getSnapshot();
-    write({
-      ...cur,
-      products: cur.products.map((p) => (p.slug === slug ? next : p)),
-    });
-  }, []);
-
-  const deleteProduct = useCallback((slug: string) => {
-    const cur = getSnapshot();
-    write({
-      ...cur,
-      products: cur.products.filter((p) => p.slug !== slug),
-    });
-  }, []);
-
-  const duplicateProduct = useCallback((slug: string) => {
-    const cur = getSnapshot();
-    const target = cur.products.find((p) => p.slug === slug);
-    if (!target) return;
-    const copySlug = `${target.slug}-copy-${Date.now().toString(36).slice(-4)}`;
-    const copy: AdminProduct = { ...target, slug: copySlug, name: `${target.name} (Copy)`, label: "New" };
-    write({ ...cur, products: [copy, ...cur.products] });
-  }, []);
-
-  const toggleProductActive = useCallback((slug: string) => {
-    const cur = getSnapshot();
-    write({
-      ...cur,
-      products: cur.products.map((p) => (p.slug === slug ? { ...p, active: !p.active } : p)),
-    });
-  }, []);
-
-  const addCategory = useCallback((input: { title: string; note?: string }): AdminCategory => {
-    const cleanTitle = input.title.trim();
-    const cur = getSnapshot();
-    const existing = cur.categories.find((c) => c.title.toLowerCase() === cleanTitle.toLowerCase());
-    if (existing) return existing;
-
-    const baseHandle =
-      cleanTitle
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "") || `category-${Date.now().toString(36)}`;
-    const uniqueHandle = cur.categories.some((c) => c.handle === baseHandle)
-      ? `${baseHandle}-${Date.now().toString(36).slice(-4)}`
-      : baseHandle;
-
-    const created: AdminCategory = {
-      handle: uniqueHandle,
-      title: cleanTitle,
-      note: input.note?.trim() || "Custom collection",
-    };
-    write({
-      ...cur,
-      categories: [...cur.categories, created],
-    });
-    return created;
-  }, []);
-
-  const updateCategory = useCallback((handle: string, patch: { title: string; note?: string }): { ok: boolean; error?: string } => {
-    const cleanTitle = patch.title.trim();
-    if (!cleanTitle) return { ok: false, error: "Category name cannot be empty." };
-    const cur = getSnapshot();
-    const target = cur.categories.find((c) => c.handle === handle);
-    if (!target) return { ok: false, error: "Category not found." };
-    const conflict = cur.categories.some(
-      (c) => c.handle !== handle && c.title.toLowerCase() === cleanTitle.toLowerCase(),
-    );
-    if (conflict) return { ok: false, error: `"${cleanTitle}" already exists.` };
-
-    const oldTitle = target.title;
-    write({
-      ...cur,
-      categories: cur.categories.map((c) =>
-        c.handle === handle
-          ? { ...c, title: cleanTitle, note: patch.note?.trim() || "Custom collection" }
-          : c,
-      ),
-      products:
-        oldTitle !== cleanTitle
-          ? cur.products.map((p) => (p.category === oldTitle ? { ...p, category: cleanTitle } : p))
-          : cur.products,
-    });
-    return { ok: true };
-  }, []);
-
-  const deleteCategory = useCallback((handle: string): { ok: boolean; error?: string } => {
-    const cur = getSnapshot();
-    const target = cur.categories.find((c) => c.handle === handle);
-    if (!target) return { ok: false, error: "Category not found." };
-    const assignedCount = cur.products.filter((p) => p.category === target.title).length;
-    if (assignedCount > 0) {
-      return {
-        ok: false,
-        error: `Reassign or remove the ${assignedCount} product${assignedCount === 1 ? "" : "s"} in "${target.title}" before deleting.`,
-      };
+      setState({
+        products: prodRes.data ?? [],
+        categories: catRes.data ?? [],
+        shades: shadeRes.data ?? [],
+        settings: { ...SEED_SETTINGS, ...(settingsRes.data ?? {}) },
+        orders: (ordersRes.data ?? []).map(mapBackendOrder),
+        ordersSummary: summaryRes.data ?? EMPTY_SUMMARY,
+      });
+      setSyncError("");
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : "Could not load store data.");
+    } finally {
+      setReady(true);
     }
-    write({
-      ...cur,
-      categories: cur.categories.filter((c) => c.handle !== handle),
-    });
-    return { ok: true };
   }, []);
 
-  const addShade = useCallback((shade: Swatch) => {
-    const cleanName = shade.name.trim();
-    if (!cleanName) return;
-    const cur = getSnapshot();
-    const exists = cur.shades.some((s) => s.name.toLowerCase() === cleanName.toLowerCase());
-    if (exists) return;
-    write({
-      ...cur,
-      shades: [...cur.shades, { name: cleanName, hex: shade.hex }],
+  useEffect(() => {
+    if (pathname.startsWith("/login")) {
+      return;
+    }
+    let active = true;
+    (async () => {
+      if (active) await loadAll();
+    })();
+    return () => {
+      active = false;
+    };
+  }, [pathname, loadAll]);
+
+  const addProduct = useCallback(async (product: AdminProduct) => {
+    const res = await proxyJson<{ data: AdminProduct }>("/products", {
+      method: "POST",
+      body: JSON.stringify(product),
     });
+    setState((prev) => ({
+      ...prev,
+      products: [res.data, ...prev.products],
+    }));
   }, []);
 
-  const removeShade = useCallback((name: string) => {
-    const cur = getSnapshot();
-    if (cur.shades.length <= 1) return;
-    const nextShades = cur.shades.filter((s) => s.name !== name);
-    if (nextShades.length === cur.shades.length) return;
-    write({
-      ...cur,
-      shades: nextShades,
-      products: cur.products.map((p) => {
-        const filtered = p.swatches.filter((s) => s.name !== name);
-        const nextSwatches = filtered.length > 0 ? filtered : [nextShades[0]];
+  const updateProduct = useCallback(
+    async (slug: string, next: AdminProduct) => {
+      const existing = state.products.find((p) => p.slug === slug);
+      const targetKey = existing?.id ?? slug;
+      const res = await proxyJson<{ data: AdminProduct }>(`/products/${encodeURIComponent(targetKey)}`, {
+        method: "PATCH",
+        body: JSON.stringify(next),
+      });
+      setState((prev) => ({
+        ...prev,
+        products: prev.products.map((p) => (p.slug === slug ? res.data : p)),
+      }));
+    },
+    [state.products],
+  );
+
+  const deleteProduct = useCallback(
+    async (slug: string) => {
+      const existing = state.products.find((p) => p.slug === slug);
+      const targetKey = existing?.id ?? slug;
+      await proxyJson(`/products/${encodeURIComponent(targetKey)}`, { method: "DELETE" });
+      setState((prev) => ({
+        ...prev,
+        products: prev.products.filter((p) => p.slug !== slug),
+      }));
+    },
+    [state.products],
+  );
+
+  const duplicateProduct = useCallback(
+    async (slug: string) => {
+      const target = state.products.find((p) => p.slug === slug);
+      if (!target) return;
+      const copySlug = `${target.slug}-copy-${Date.now().toString(36).slice(-4)}`;
+      const { id: _id, ...rest } = target;
+      void _id;
+      const copy: AdminProduct = {
+        ...rest,
+        slug: copySlug,
+        name: `${target.name} (Copy)`,
+        label: "New",
+      };
+      const res = await proxyJson<{ data: AdminProduct }>("/products", {
+        method: "POST",
+        body: JSON.stringify(copy),
+      });
+      setState((prev) => ({
+        ...prev,
+        products: [res.data, ...prev.products],
+      }));
+    },
+    [state.products],
+  );
+
+  const toggleProductActive = useCallback(
+    async (slug: string) => {
+      const target = state.products.find((p) => p.slug === slug);
+      if (!target) return;
+      const targetKey = target.id ?? slug;
+      const res = await proxyJson<{ data: AdminProduct }>(`/products/${encodeURIComponent(targetKey)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ active: !target.active }),
+      });
+      setState((prev) => ({
+        ...prev,
+        products: prev.products.map((p) => (p.slug === slug ? res.data : p)),
+      }));
+    },
+    [state.products],
+  );
+
+  const addCategory = useCallback(
+    async (input: { title: string; note?: string }): Promise<AdminCategory | null> => {
+      const res = await proxyJson<{ data: AdminCategory }>("/categories", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+      setState((prev) => {
+        const exists = prev.categories.some((c) => c.handle === res.data.handle);
         return {
-          ...p,
-          swatches: nextSwatches,
-          colour: p.colour === name ? nextSwatches[0].name : p.colour,
+          ...prev,
+          categories: exists
+            ? prev.categories
+            : [...prev.categories, res.data],
         };
-      }),
+      });
+      return res.data;
+    },
+    [],
+  );
+
+  const updateCategory = useCallback(
+    async (handle: string, patch: { title: string; note?: string }): ActionResult => {
+      try {
+        const prevCat = state.categories.find((c) => c.handle === handle);
+        const res = await proxyJson<{ data: AdminCategory }>(
+          `/categories/${encodeURIComponent(handle)}`,
+          {
+            method: "PATCH",
+            body: JSON.stringify(patch),
+          },
+        );
+        setState((prev) => ({
+          ...prev,
+          categories: prev.categories.map((c) => (c.handle === handle ? res.data : c)),
+          products:
+            prevCat && prevCat.title !== res.data.title
+              ? prev.products.map((p) =>
+                  p.category === prevCat.title ? { ...p, category: res.data.title } : p,
+                )
+              : prev.products,
+        }));
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : "Could not update category." };
+      }
+    },
+    [state.categories],
+  );
+
+  const deleteCategory = useCallback(async (handle: string): ActionResult => {
+    try {
+      await proxyJson(`/categories/${encodeURIComponent(handle)}`, { method: "DELETE" });
+      setState((prev) => ({
+        ...prev,
+        categories: prev.categories.filter((c) => c.handle !== handle),
+      }));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "Could not delete category." };
+    }
+  }, []);
+
+  const addShade = useCallback(async (shade: Swatch) => {
+    const res = await proxyJson<{ data: Swatch }>("/shades", {
+      method: "POST",
+      body: JSON.stringify(shade),
+    });
+    setState((prev) => {
+      const exists = prev.shades.some(
+        (s) => s.name.toLowerCase() === res.data.name.toLowerCase(),
+      );
+      return exists ? prev : { ...prev, shades: [...prev.shades, res.data] };
     });
   }, []);
 
-  const updateSettings = useCallback((patch: Partial<StoreSettings>) => {
-    const cur = getSnapshot();
-    write({
-      ...cur,
-      settings: { ...cur.settings, ...patch },
+  const removeShade = useCallback(async (name: string) => {
+    await proxyJson(`/shades/${encodeURIComponent(name)}`, { method: "DELETE" });
+    setState((prev) => {
+      const nextShades = prev.shades.filter((s) => s.name !== name);
+      return {
+        ...prev,
+        shades: nextShades,
+        products: prev.products.map((p) => {
+          const filtered = p.swatches.filter((s) => s.name !== name);
+          const nextSwatches =
+            filtered.length > 0 ? filtered : nextShades[0] ? [nextShades[0]] : [];
+          return {
+            ...p,
+            swatches: nextSwatches,
+            colour:
+              p.colour === name && nextSwatches[0] ? nextSwatches[0].name : p.colour,
+          };
+        }),
+      };
     });
   }, []);
 
-  const updateOrderStatus = useCallback((id: string, status: RecentWhatsAppOrder["status"]) => {
-    const cur = getSnapshot();
-    write({
-      ...cur,
-      orders: cur.orders.map((o) => (o.id === id ? { ...o, status } : o)),
+  const updateSettings = useCallback(async (patch: Partial<StoreSettings>) => {
+    const res = await proxyJson<{ data: StoreSettings }>("/settings", {
+      method: "PATCH",
+      body: JSON.stringify(patch),
     });
+    setState((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, ...res.data },
+    }));
   }, []);
 
-  const resetAll = useCallback(() => {
-    write(DEFAULT_STATE);
-  }, []);
+  const updateOrderStatus = useCallback(
+    async (id: string, status: RecentWhatsAppOrder["status"]) => {
+      await proxyJson(`/orders/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      const [ordersRes, summaryRes] = await Promise.all([
+        proxyJson<{ data: BackendOrderDto[] }>("/orders?limit=50"),
+        proxyJson<{ data: OrdersSummary }>("/orders/summary"),
+      ]);
+      setState((prev) => ({
+        ...prev,
+        orders: (ordersRes.data ?? []).map(mapBackendOrder),
+        ordersSummary: summaryRes.data ?? prev.ordersSummary,
+      }));
+    },
+    [],
+  );
+
+  const effectiveReady = pathname.startsWith("/login") || ready;
 
   const value = useMemo<AdminContextValue>(
     () => ({
-      ready,
+      ready: effectiveReady,
+      syncError,
       products: state.products,
       categories: state.categories,
       shades: state.shades,
       settings: state.settings,
       orders: state.orders,
+      ordersSummary: state.ordersSummary,
       addProduct,
       updateProduct,
       deleteProduct,
@@ -289,9 +436,26 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       removeShade,
       updateSettings,
       updateOrderStatus,
-      resetAll,
+      resetAll: loadAll,
     }),
-    [ready, state, addProduct, updateProduct, deleteProduct, duplicateProduct, toggleProductActive, addCategory, updateCategory, deleteCategory, addShade, removeShade, updateSettings, updateOrderStatus, resetAll],
+    [
+      effectiveReady,
+      syncError,
+      state,
+      addProduct,
+      updateProduct,
+      deleteProduct,
+      duplicateProduct,
+      toggleProductActive,
+      addCategory,
+      updateCategory,
+      deleteCategory,
+      addShade,
+      removeShade,
+      updateSettings,
+      updateOrderStatus,
+      loadAll,
+    ],
   );
 
   return <AdminContext.Provider value={value}>{children}</AdminContext.Provider>;

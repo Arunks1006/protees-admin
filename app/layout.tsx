@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Instrument_Serif, Manrope } from "next/font/google";
 import "./globals.css";
 import { AdminShell } from "@/components/admin-shell";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { AdminProvider } from "@/lib/admin-store";
 
 const instrument = Instrument_Serif({
@@ -25,9 +26,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" suppressHydrationWarning className={`${instrument.variable} ${manrope.variable} h-full antialiased`}>
       <body suppressHydrationWarning className="min-h-full font-sans">
-        <AdminProvider>
-          <AdminShell>{children}</AdminShell>
-        </AdminProvider>
+        <TooltipProvider>
+          <AdminProvider>
+            <AdminShell>{children}</AdminShell>
+          </AdminProvider>
+        </TooltipProvider>
       </body>
     </html>
   );

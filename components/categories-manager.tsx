@@ -13,6 +13,7 @@ import {
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { CategoryCreator } from "@/components/category-creator";
+import { ActionTooltip } from "@/components/ui/tooltip";
 import { useAdmin } from "@/lib/admin-store";
 import type { AdminCategory } from "@/lib/catalog-seed";
 
@@ -39,8 +40,8 @@ export function CategoriesManager() {
     setBannerError("");
   };
 
-  const saveEdit = (handle: string) => {
-    const res = updateCategory(handle, { title: editTitle, note: editNote });
+  const saveEdit = async (handle: string) => {
+    const res = await updateCategory(handle, { title: editTitle, note: editNote });
     if (!res.ok) {
       setBannerError(res.error ?? "Could not update category.");
       return;
@@ -49,8 +50,8 @@ export function CategoriesManager() {
     setBannerError("");
   };
 
-  const handleDelete = (handle: string) => {
-    const res = deleteCategory(handle);
+  const handleDelete = async (handle: string) => {
+    const res = await deleteCategory(handle);
     if (!res.ok) {
       setBannerError(res.error ?? "Could not delete category.");
       return;
@@ -227,33 +228,39 @@ export function CategoriesManager() {
                               >
                                 <HugeiconsIcon icon={Tick02Icon} size={13} strokeWidth={2} /> Save
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingHandle(null)}
-                                aria-label="Cancel edit"
-                                className="flex size-8 items-center justify-center rounded-md border border-ink/12 text-ink/55 transition hover:border-ink/35 hover:text-ink"
-                              >
-                                <HugeiconsIcon icon={Cancel01Icon} size={14} strokeWidth={1.7} />
-                              </button>
+                              <ActionTooltip label="Cancel edit">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingHandle(null)}
+                                  aria-label="Cancel edit"
+                                  className="flex size-8 items-center justify-center rounded-md border border-ink/12 text-ink/55 transition hover:border-ink/35 hover:text-ink"
+                                >
+                                  <HugeiconsIcon icon={Cancel01Icon} size={14} strokeWidth={1.7} />
+                                </button>
+                              </ActionTooltip>
                             </>
                           ) : (
                             <>
-                              <button
-                                type="button"
-                                onClick={() => startEdit(cat)}
-                                aria-label={`Edit ${cat.title}`}
-                                className="flex size-8 items-center justify-center rounded-md border border-ink/12 text-ink/65 transition hover:border-ink/35 hover:text-ink"
-                              >
-                                <HugeiconsIcon icon={NoteEditIcon} size={15} strokeWidth={1.6} />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDelete(cat.handle)}
-                                aria-label={`Delete ${cat.title}`}
-                                className="flex size-8 items-center justify-center rounded-md border border-ink/12 text-ink/45 transition hover:border-red-600 hover:text-red-600"
-                              >
-                                <HugeiconsIcon icon={Delete02Icon} size={15} strokeWidth={1.6} />
-                              </button>
+                              <ActionTooltip label="Edit category">
+                                <button
+                                  type="button"
+                                  onClick={() => startEdit(cat)}
+                                  aria-label={`Edit ${cat.title}`}
+                                  className="flex size-8 items-center justify-center rounded-md border border-ink/12 text-ink/65 transition hover:border-ink/35 hover:text-ink"
+                                >
+                                  <HugeiconsIcon icon={NoteEditIcon} size={15} strokeWidth={1.6} />
+                                </button>
+                              </ActionTooltip>
+                              <ActionTooltip label="Delete category">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDelete(cat.handle)}
+                                  aria-label={`Delete ${cat.title}`}
+                                  className="flex size-8 items-center justify-center rounded-md border border-ink/12 text-ink/45 transition hover:border-red-600 hover:text-red-600"
+                                >
+                                  <HugeiconsIcon icon={Delete02Icon} size={15} strokeWidth={1.6} />
+                                </button>
+                              </ActionTooltip>
                             </>
                           )}
                         </div>

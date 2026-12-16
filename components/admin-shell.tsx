@@ -15,6 +15,7 @@ import {
   Settings01Icon,
   WhatsappIcon,
 } from "@hugeicons/core-free-icons";
+import { ActionTooltip } from "@/components/ui/tooltip";
 import { useAdmin } from "@/lib/admin-store";
 import { Wordmark } from "./wordmark";
 
@@ -242,17 +243,18 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               {settings.location}
             </p>
           </div>
-          <button
-            type="button"
-            suppressHydrationWarning
-            onClick={handleSignOut}
-            disabled={signingOut}
-            title="Sign out"
-            aria-label="Sign out"
-            className="flex size-8 shrink-0 items-center justify-center rounded-md border border-ink/12 text-ink/55 transition hover:border-ink/35 hover:text-ink disabled:opacity-50"
-          >
-            <HugeiconsIcon icon={Logout01Icon} size={15} strokeWidth={1.7} />
-          </button>
+          <ActionTooltip label="Sign out">
+            <button
+              type="button"
+              suppressHydrationWarning
+              onClick={handleSignOut}
+              disabled={signingOut}
+              aria-label="Sign out"
+              className="flex size-8 shrink-0 items-center justify-center rounded-md border border-ink/12 text-ink/55 transition hover:border-ink/35 hover:text-ink disabled:opacity-50"
+            >
+              <HugeiconsIcon icon={Logout01Icon} size={15} strokeWidth={1.7} />
+            </button>
+          </ActionTooltip>
         </div>
       </div>
     </div>

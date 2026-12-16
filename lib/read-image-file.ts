@@ -71,6 +71,53 @@ function resolveFormatLabel(file: File): string {
   return sub ? sub.toUpperCase() : "IMAGE";
 }
 
+export async function uploadProductImages(files: File[]): Promise<UploadedImageResult[]> {
+  if (files.length === 0) return [];
+  for (const file of files) {
+    if (!isImageFile(file)) {
+      throw new Error("Please choose an image file (PNG, JPG, WebP, AVIF, SVG, or GIF).");
+    }
+  }
+
+  const formData = new FormData();
+  for (const file of files) {
+    formData.append("images", file);
+  }
+
+  const res = await fetch("/api/proxy/uploads", {
+    method: "POST",
+    body: formData,
+  });
+  const payload = (await res.json().catch(() => ({}))) as {
+    success?: boolean;
+    message?: string;
+    error?: string | { message?: string };
+    files?: Array<{ url: string; mime: string; size: number }>;
+  };
+
+  if (!res.ok || !payload.files) {
+    const errMsg =
+      (typeof payload.message === "string" && payload.message) ||
+      (typeof payload.error === "string" ? payload.error : payload.error?.message) ||
+      "Could not upload image files.";
+    throw new Error(errMsg);
+  }
+
+  const apiOrigin = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000").replace(/\/+$/, "");
+  return payload.files.map((uploaded, idx) => {
+    const sourceFile = files[idx];
+    const absoluteUrl = uploaded.url.startsWith("http")
+      ? uploaded.url
+      : `${apiOrigin}${uploaded.url.startsWith("/") ? "" : "/"}${uploaded.url}`;
+    return {
+      dataUrl: absoluteUrl,
+      name: sourceFile?.name || `image-${idx + 1}`,
+      format: sourceFile ? resolveFormatLabel(sourceFile) : "IMAGE",
+      sizeLabel: formatBytes(uploaded.size ?? sourceFile?.size ?? 0),
+    };
+  });
+}
+
 export async function readImageFile(file: File): Promise<UploadedImageResult> {
   if (!isImageFile(file)) {
     throw new Error("Please choose an image file (PNG, JPG, WebP, AVIF, SVG, GIF, HEIC, BMP, TIFF, etc.).");

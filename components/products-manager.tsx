@@ -23,8 +23,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { ActionTooltip } from "@/components/ui/tooltip";
 import { useAdmin } from "@/lib/admin-store";
-import { readImageFile } from "@/lib/read-image-file";
+import { uploadProductImages } from "@/lib/read-image-file";
 import {
   rupee,
   type AdminCategory,
@@ -95,7 +96,7 @@ function ProductForm({
   shades: Swatch[];
   onAddShade: (shade: Swatch) => void;
   onRemoveShade: (name: string) => void;
-  onSave: (product: AdminProduct) => void;
+  onSave: (product: AdminProduct) => Promise<void> | void;
   onCancel: () => void;
 }) {
   const [form, setForm] = useState<AdminProduct>(() => {
@@ -111,6 +112,7 @@ function ProductForm({
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [showShadeCreator, setShowShadeCreator] = useState(false);
   const [imageMetaByUrl, setImageMetaByUrl] = useState<Record<string, { name: string; format: string; sizeLabel: string }>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -134,7 +136,7 @@ function ProductForm({
     setError("");
 
     try {
-      const results = await Promise.all(accepted.map((file) => readImageFile(file)));
+      const results = await uploadProductImages(accepted);
       setForm((prev) => {
         const nextImages = [...normalizeImages(prev), ...results.map((r) => r.dataUrl)].slice(0, MAX_PRODUCT_IMAGES);
         return {
@@ -202,7 +204,7 @@ function ProductForm({
 
   const discountPct = form.mrp > 0 ? Math.max(0, Math.round((1 - form.price / form.mrp) * 100)) : 0;
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const finalSlug = slugify(form.slug || form.name);
     if (!form.name.trim() || !finalSlug) {
@@ -226,22 +228,29 @@ function ProductForm({
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);
-    onSave({
-      ...form,
-      image: gallery[0],
-      images: gallery,
-      name: form.name.trim(),
-      slug: finalSlug,
-      description: form.description.trim(),
-      fabric: form.fabric.trim(),
-      highlights: highlights.length ? highlights : ["Combed cotton construction"],
-      label: form.label?.trim() || undefined,
-    });
+    setSaving(true);
+    try {
+      await onSave({
+        ...form,
+        image: gallery[0],
+        images: gallery,
+        name: form.name.trim(),
+        slug: finalSlug,
+        description: form.description.trim(),
+        fabric: form.fabric.trim(),
+        highlights: highlights.length ? highlights : ["Combed cotton construction"],
+        label: form.label?.trim() || undefined,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save product.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <form onSubmit={submit} className="flex h-full flex-col">
-      <div className="flex-1 space-y-5 overflow-y-auto px-6 py-6">
+    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-6">
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label htmlFor="prod-name" className={labelCls}>
@@ -691,7 +700,7 @@ function ProductForm({
         )}
       </div>
 
-      <div className="flex items-center justify-end gap-2.5 border-t border-ink/8 bg-white px-6 py-4">
+      <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-ink/8 bg-white px-6 py-4">
         <button
           type="button"
           onClick={onCancel}
@@ -701,9 +710,10 @@ function ProductForm({
         </button>
         <button
           type="submit"
-          className="h-10 rounded-lg bg-ink px-5 text-xs font-medium text-white transition hover:bg-ink/85"
+          disabled={saving || uploading}
+          className="h-10 rounded-lg bg-ink px-5 text-xs font-medium text-white transition hover:bg-ink/85 disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {isNew ? "Create product" : "Save changes"}
+          {saving ? (isNew ? "Adding..." : "Saving...") : isNew ? "Add product" : "Save changes"}
         </button>
       </div>
     </form>
@@ -999,30 +1009,36 @@ export function ProductsManager() {
                       </td>
                       <td className="px-5 py-3.5">
                         <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setDrawer({ mode: "edit", slug: p.slug })}
-                            aria-label={`Edit ${p.name}`}
-                            className="flex size-8 items-center justify-center rounded-md border border-ink/12 text-ink/65 transition hover:border-ink/35 hover:text-ink"
-                          >
-                            <HugeiconsIcon icon={NoteEditIcon} size={15} strokeWidth={1.6} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => duplicateProduct(p.slug)}
-                            aria-label={`Duplicate ${p.name}`}
-                            className="flex size-8 items-center justify-center rounded-md border border-ink/12 text-ink/65 transition hover:border-ink/35 hover:text-ink"
-                          >
-                            <HugeiconsIcon icon={Copy01Icon} size={15} strokeWidth={1.6} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => deleteProduct(p.slug)}
-                            aria-label={`Delete ${p.name}`}
-                            className="flex size-8 items-center justify-center rounded-md border border-ink/12 text-ink/45 transition hover:border-red-600 hover:text-red-600"
-                          >
-                            <HugeiconsIcon icon={Delete02Icon} size={15} strokeWidth={1.6} />
-                          </button>
+                          <ActionTooltip label="Edit product">
+                            <button
+                              type="button"
+                              onClick={() => setDrawer({ mode: "edit", slug: p.slug })}
+                              aria-label={`Edit ${p.name}`}
+                              className="flex size-8 items-center justify-center rounded-md border border-ink/12 text-ink/65 transition hover:border-ink/35 hover:text-ink"
+                            >
+                              <HugeiconsIcon icon={NoteEditIcon} size={15} strokeWidth={1.6} />
+                            </button>
+                          </ActionTooltip>
+                          <ActionTooltip label="Duplicate product">
+                            <button
+                              type="button"
+                              onClick={() => duplicateProduct(p.slug)}
+                              aria-label={`Duplicate ${p.name}`}
+                              className="flex size-8 items-center justify-center rounded-md border border-ink/12 text-ink/65 transition hover:border-ink/35 hover:text-ink"
+                            >
+                              <HugeiconsIcon icon={Copy01Icon} size={15} strokeWidth={1.6} />
+                            </button>
+                          </ActionTooltip>
+                          <ActionTooltip label="Delete product">
+                            <button
+                              type="button"
+                              onClick={() => deleteProduct(p.slug)}
+                              aria-label={`Delete ${p.name}`}
+                              className="flex size-8 items-center justify-center rounded-md border border-ink/12 text-ink/45 transition hover:border-red-600 hover:text-red-600"
+                            >
+                              <HugeiconsIcon icon={Delete02Icon} size={15} strokeWidth={1.6} />
+                            </button>
+                          </ActionTooltip>
                         </div>
                       </td>
                     </tr>
@@ -1083,14 +1099,16 @@ export function ProductsManager() {
                   >
                     <HugeiconsIcon icon={Copy01Icon} size={14} strokeWidth={1.6} /> Copy
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => deleteProduct(p.slug)}
-                    aria-label={`Delete ${p.name}`}
-                    className="flex size-9 items-center justify-center rounded-lg border border-ink/12 text-ink/50 hover:text-red-600"
-                  >
-                    <HugeiconsIcon icon={Delete02Icon} size={14} strokeWidth={1.6} />
-                  </button>
+                  <ActionTooltip label="Delete product">
+                    <button
+                      type="button"
+                      onClick={() => deleteProduct(p.slug)}
+                      aria-label={`Delete ${p.name}`}
+                      className="flex size-9 items-center justify-center rounded-lg border border-ink/12 text-ink/50 hover:text-red-600"
+                    >
+                      <HugeiconsIcon icon={Delete02Icon} size={14} strokeWidth={1.6} />
+                    </button>
+                  </ActionTooltip>
                 </div>
               </li>
             ))}
@@ -1115,21 +1133,23 @@ export function ProductsManager() {
             drawer.mode === "closed" ? "translate-x-full" : "translate-x-0"
           }`}
         >
-          <div className="flex items-center justify-between border-b border-ink/8 px-6 py-4">
+          <div className="flex shrink-0 items-center justify-between border-b border-ink/8 px-6 py-4">
             <div>
               <p className="text-xs text-ink/45">{drawer.mode === "new" ? "New catalog item" : "Editing product"}</p>
               <h2 className="mt-0.5 text-lg font-semibold text-ink">
                 {drawer.mode === "new" ? "Add product" : (editingProduct?.name ?? "Product")}
               </h2>
             </div>
-            <button
-              type="button"
-              onClick={() => setDrawer({ mode: "closed" })}
-              aria-label="Close drawer"
-              className="-mr-2 flex size-9 items-center justify-center rounded-md text-ink/60 hover:bg-paper hover:text-ink"
-            >
-              <HugeiconsIcon icon={Cancel01Icon} size={19} strokeWidth={1.6} />
-            </button>
+            <ActionTooltip label="Close" side="left">
+              <button
+                type="button"
+                onClick={() => setDrawer({ mode: "closed" })}
+                aria-label="Close drawer"
+                className="-mr-2 flex size-9 items-center justify-center rounded-md text-ink/60 hover:bg-paper hover:text-ink"
+              >
+                <HugeiconsIcon icon={Cancel01Icon} size={19} strokeWidth={1.6} />
+              </button>
+            </ActionTooltip>
           </div>
 
           {drawer.mode === "new" && (
@@ -1141,8 +1161,8 @@ export function ProductsManager() {
               shades={shades}
               onAddShade={addShade}
               onRemoveShade={removeShade}
-              onSave={(product) => {
-                addProduct(product);
+              onSave={async (product) => {
+                await addProduct(product);
                 setDrawer({ mode: "closed" });
               }}
               onCancel={() => setDrawer({ mode: "closed" })}
@@ -1158,8 +1178,8 @@ export function ProductsManager() {
               shades={shades}
               onAddShade={addShade}
               onRemoveShade={removeShade}
-              onSave={(next) => {
-                updateProduct(editingProduct.slug, next);
+              onSave={async (next) => {
+                await updateProduct(editingProduct.slug, next);
                 setDrawer({ mode: "closed" });
               }}
               onCancel={() => setDrawer({ mode: "closed" })}

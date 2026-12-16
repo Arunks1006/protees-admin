@@ -9,7 +9,8 @@ export async function proxy(request: NextRequest) {
   }
 
   const token = request.cookies.get(ADMIN_SESSION_COOKIE)?.value;
-  const session = await verifySessionToken(token);
+  const backendToken = request.cookies.get("protees_admin_token")?.value;
+  const session = backendToken ? await verifySessionToken(token) : null;
 
   if (pathname === "/login") {
     if (session) {

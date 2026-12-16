@@ -1,6 +1,7 @@
 export type Swatch = { name: string; hex: string };
 
 export type AdminProduct = {
+  id?: string;
   slug: string;
   name: string;
   category: string;
@@ -45,11 +46,12 @@ export type StoreSettings = {
 export type RecentWhatsAppOrder = {
   id: string;
   customer: string;
+  phone?: string;
   city: string;
   itemsSummary: string;
   total: number;
   payment: "Cash on Delivery" | "UPI on WhatsApp";
-  status: "Confirmed" | "Dispatched" | "Pending Chat";
+  status: "Confirmed" | "Dispatched" | "Pending Chat" | "Delivered" | "Cancelled" | "Expired";
   date: string;
 };
 
