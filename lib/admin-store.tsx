@@ -53,14 +53,13 @@ type AdminContextValue = {
   deleteProduct: (slug: string) => Promise<void>;
   duplicateProduct: (slug: string) => Promise<void>;
   toggleProductActive: (slug: string) => Promise<void>;
-  addCategory: (category: { title: string; note?: string }) => Promise<AdminCategory | null>;
-  updateCategory: (handle: string, patch: { title: string; note?: string }) => ActionResult;
+  addCategory: (category: { title: string; note?: string; image?: string }) => Promise<AdminCategory | null>;
+  updateCategory: (handle: string, patch: { title: string; note?: string; image?: string }) => ActionResult;
   deleteCategory: (handle: string) => ActionResult;
   addShade: (shade: Swatch) => Promise<void>;
   removeShade: (name: string) => Promise<void>;
   updateSettings: (patch: Partial<StoreSettings>) => Promise<void>;
   updateOrderStatus: (id: string, status: RecentWhatsAppOrder["status"]) => Promise<void>;
-  resetAll: () => Promise<void>;
 };
 
 const EMPTY_SUMMARY: OrdersSummary = {
@@ -225,6 +224,13 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       setState((prev) => ({
         ...prev,
         products: prev.products.map((p) => (p.slug === slug ? res.data : p)),
+        settings:
+          prev.settings.productOfTheWeekSlug === slug
+            ? {
+                ...prev.settings,
+                productOfTheWeekSlug: res.data.active ? res.data.slug : undefined,
+              }
+            : prev.settings,
       }));
     },
     [state.products],
@@ -238,6 +244,10 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       setState((prev) => ({
         ...prev,
         products: prev.products.filter((p) => p.slug !== slug),
+        settings:
+          prev.settings.productOfTheWeekSlug === slug
+            ? { ...prev.settings, productOfTheWeekSlug: undefined }
+            : prev.settings,
       }));
     },
     [state.products],
@@ -280,13 +290,17 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       setState((prev) => ({
         ...prev,
         products: prev.products.map((p) => (p.slug === slug ? res.data : p)),
+        settings:
+          prev.settings.productOfTheWeekSlug === slug && !res.data.active
+            ? { ...prev.settings, productOfTheWeekSlug: undefined }
+            : prev.settings,
       }));
     },
     [state.products],
   );
 
   const addCategory = useCallback(
-    async (input: { title: string; note?: string }): Promise<AdminCategory | null> => {
+    async (input: { title: string; note?: string; image?: string }): Promise<AdminCategory | null> => {
       const res = await proxyJson<{ data: AdminCategory }>("/categories", {
         method: "POST",
         body: JSON.stringify(input),
@@ -306,7 +320,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateCategory = useCallback(
-    async (handle: string, patch: { title: string; note?: string }): ActionResult => {
+    async (handle: string, patch: { title: string; note?: string; image?: string }): ActionResult => {
       try {
         const prevCat = state.categories.find((c) => c.handle === handle);
         const res = await proxyJson<{ data: AdminCategory }>(
@@ -389,7 +403,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
     });
     setState((prev) => ({
       ...prev,
-      settings: { ...prev.settings, ...res.data },
+      settings: res.data,
     }));
   }, []);
 
@@ -436,7 +450,6 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       removeShade,
       updateSettings,
       updateOrderStatus,
-      resetAll: loadAll,
     }),
     [
       effectiveReady,
@@ -454,7 +467,6 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       removeShade,
       updateSettings,
       updateOrderStatus,
-      loadAll,
     ],
   );
 

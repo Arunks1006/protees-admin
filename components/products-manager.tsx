@@ -10,6 +10,7 @@ import {
   ImageUploadIcon,
   NoteEditIcon,
   Search01Icon,
+  StarIcon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { ProductThumb } from "@/components/product-thumb";
@@ -726,6 +727,7 @@ export function ProductsManager() {
     products,
     categories,
     shades,
+    settings,
     addProduct,
     updateProduct,
     deleteProduct,
@@ -733,12 +735,15 @@ export function ProductsManager() {
     toggleProductActive,
     addShade,
     removeShade,
+    updateSettings,
   } = useAdmin();
 
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [fitFilter, setFitFilter] = useState<string>("all");
   const [sort, setSort] = useState<SortKey>("featured");
+  const [savingSpotlight, setSavingSpotlight] = useState(false);
+  const [spotlightError, setSpotlightError] = useState("");
   const [drawer, setDrawer] = useState<{ mode: "closed" } | { mode: "new" } | { mode: "edit"; slug: string }>({
     mode: "closed",
   });
@@ -791,6 +796,30 @@ export function ProductsManager() {
   };
 
   const editingProduct = drawer.mode === "edit" ? products.find((p) => p.slug === drawer.slug) : undefined;
+  const activeProducts = useMemo(() => products.filter((p) => p.active), [products]);
+  const spotlightOptions = useMemo(
+    () => [
+      { value: "auto", label: "Automatic (first active product)" },
+      ...activeProducts.map((p) => ({ value: p.slug, label: p.name })),
+    ],
+    [activeProducts],
+  );
+  const currentSpotlightSlug = settings.productOfTheWeekSlug ?? "";
+  const spotlightProduct =
+    (currentSpotlightSlug ? activeProducts.find((p) => p.slug === currentSpotlightSlug) : undefined) ??
+    activeProducts[0];
+
+  const handleAssignSpotlight = async (nextSlug: string) => {
+    setSavingSpotlight(true);
+    setSpotlightError("");
+    try {
+      await updateSettings({ productOfTheWeekSlug: nextSlug });
+    } catch (err) {
+      setSpotlightError(err instanceof Error ? err.message : "Could not update Product of the week.");
+    } finally {
+      setSavingSpotlight(false);
+    }
+  };
 
   return (
     <div className="mx-auto max-w-360 space-y-6">
@@ -812,6 +841,64 @@ export function ProductsManager() {
           <HugeiconsIcon icon={Add01Icon} size={15} strokeWidth={1.8} /> Add product
         </button>
       </div>
+
+      {/* Product of the week selector */}
+      {ready && activeProducts.length > 0 && (
+        <section className="flex flex-col gap-3 rounded-xl border border-ink/8 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3.5 min-w-0">
+            {spotlightProduct && (
+              <div className="relative aspect-3/4 w-11 shrink-0 overflow-hidden rounded-md border border-ink/10 bg-paper">
+                <ProductThumb src={spotlightProduct.image} alt={spotlightProduct.name} sizes="44px" />
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <HugeiconsIcon icon={StarIcon} size={13} strokeWidth={1.8} className="shrink-0 text-amber-500" />
+                <p className="text-xs font-semibold text-ink">Product of the week</p>
+                <span className="rounded bg-[#fafafa] px-1.5 py-0.5 text-[10px] font-medium text-ink/55 ring-1 ring-ink/10">
+                  {currentSpotlightSlug ? "Assigned" : "Auto"}
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-xs text-ink/55">
+                {spotlightProduct
+                  ? `Showing "${spotlightProduct.name}" in the storefront spotlight.`
+                  : "Select an active product to feature on the homepage."}
+              </p>
+              {spotlightError && (
+                <p role="alert" className="mt-1 text-[11px] font-medium text-red-600">
+                  {spotlightError}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 sm:shrink-0">
+            <Select
+              items={spotlightOptions}
+              value={currentSpotlightSlug || "auto"}
+              disabled={savingSpotlight}
+              onValueChange={(value) => {
+                if (value === null) return;
+                void handleAssignSpotlight(value === "auto" ? "" : value);
+              }}
+            >
+              <SelectTrigger aria-label="Assign product of the week" size="sm" className="h-9 w-full min-w-56 sm:w-64 text-xs font-medium">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                <SelectGroup>
+                  <SelectLabel>Storefront spotlight</SelectLabel>
+                  {spotlightOptions.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+        </section>
+      )}
 
       {/* Category tabs */}
       <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none" role="tablist" aria-label="Filter by category">
@@ -949,6 +1036,7 @@ export function ProductsManager() {
               <tbody className="divide-y divide-ink/6">
                 {filtered.map((p) => {
                   const off = p.mrp > 0 ? Math.round((1 - p.price / p.mrp) * 100) : 0;
+                  const isSpotlight = currentSpotlightSlug === p.slug;
                   return (
                     <tr key={p.slug} className="transition hover:bg-[#fafafa]">
                       <td className="px-5 py-3.5">
@@ -957,8 +1045,13 @@ export function ProductsManager() {
                             <ProductThumb src={p.image} alt={p.name} sizes="44px" />
                           </div>
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <p className="truncate font-medium text-ink">{p.name}</p>
+                              {isSpotlight && (
+                                <span className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                                  Product of the week
+                                </span>
+                              )}
                               {p.label && (
                                 <span className="rounded bg-paper px-1.5 py-0.5 text-[10px] font-medium text-ink/65">
                                   {p.label}
@@ -1009,6 +1102,35 @@ export function ProductsManager() {
                       </td>
                       <td className="px-5 py-3.5">
                         <div className="flex items-center justify-end gap-1.5">
+                          <ActionTooltip
+                            label={
+                              !p.active
+                                ? "Activate product first to spotlight"
+                                : isSpotlight
+                                  ? "Remove from Product of the week"
+                                  : "Set as Product of the week"
+                            }
+                          >
+                            <button
+                              type="button"
+                              disabled={!p.active || savingSpotlight}
+                              onClick={() => void handleAssignSpotlight(isSpotlight ? "" : p.slug)}
+                              aria-label={isSpotlight ? `Unset ${p.name} as product of the week` : `Set ${p.name} as product of the week`}
+                              aria-pressed={isSpotlight}
+                              className={`flex size-8 items-center justify-center rounded-md border transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                                isSpotlight
+                                  ? "border-amber-300 bg-amber-50 text-amber-600 hover:bg-amber-100"
+                                  : "border-ink/12 text-ink/55 hover:border-ink/35 hover:text-ink"
+                              }`}
+                            >
+                              <HugeiconsIcon
+                                icon={StarIcon}
+                                size={15}
+                                strokeWidth={1.6}
+                                className={isSpotlight ? "fill-amber-400 text-amber-600" : undefined}
+                              />
+                            </button>
+                          </ActionTooltip>
                           <ActionTooltip label="Edit product">
                             <button
                               type="button"
@@ -1050,7 +1172,9 @@ export function ProductsManager() {
 
           {/* Mobile card list */}
           <ul className="space-y-3 md:hidden">
-            {filtered.map((p) => (
+            {filtered.map((p) => {
+              const isSpotlight = currentSpotlightSlug === p.slug;
+              return (
               <li key={p.slug} className="rounded-xl border border-ink/8 bg-white p-4">
                 <div className="flex gap-3.5">
                   <div className="relative aspect-3/4 w-16 shrink-0 overflow-hidden rounded-md bg-paper">
@@ -1058,7 +1182,14 @@ export function ProductsManager() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-start justify-between gap-2">
-                      <p className="font-medium text-ink">{p.name}</p>
+                      <div>
+                        <p className="font-medium text-ink">{p.name}</p>
+                        {isSpotlight && (
+                          <span className="mt-1 inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                            Product of the week
+                          </span>
+                        )}
+                      </div>
                       <button
                         type="button"
                         onClick={() => toggleProductActive(p.slug)}
@@ -1087,6 +1218,24 @@ export function ProductsManager() {
                 <div className="mt-4 flex items-center gap-2 border-t border-ink/8 pt-3">
                   <button
                     type="button"
+                    disabled={!p.active || savingSpotlight}
+                    onClick={() => void handleAssignSpotlight(isSpotlight ? "" : p.slug)}
+                    className={`flex h-9 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
+                      isSpotlight
+                        ? "border-amber-300 bg-amber-50 text-amber-800"
+                        : "border-ink/12 text-ink/70"
+                    }`}
+                  >
+                    <HugeiconsIcon
+                      icon={StarIcon}
+                      size={14}
+                      strokeWidth={1.6}
+                      className={isSpotlight ? "fill-amber-400 text-amber-600" : undefined}
+                    />
+                    {isSpotlight ? "Featured" : "Spotlight"}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setDrawer({ mode: "edit", slug: p.slug })}
                     className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-ink/12 text-xs font-medium text-ink/75"
                   >
@@ -1111,7 +1260,8 @@ export function ProductsManager() {
                   </ActionTooltip>
                 </div>
               </li>
-            ))}
+              );
+            })}
           </ul>
         </>
       )}

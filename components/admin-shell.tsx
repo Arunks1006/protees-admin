@@ -9,6 +9,7 @@ import {
   ArrowDown01Icon,
   Cancel01Icon,
   DashboardCircleIcon,
+  Image01Icon,
   Logout01Icon,
   Menu02Icon,
   Package01Icon,
@@ -35,17 +36,29 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const { products, settings, orders } = useAdmin();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [productOpen, setProductOpen] = useState(true);
+  const [confirmSignOutOpen, setConfirmSignOutOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
   const isLogin = pathname.startsWith("/login");
   const isProductSection = pathname.startsWith("/products");
+  const isHeroSection = pathname.startsWith("/hero");
   const isDashboard = pathname === "/";
   const isSettings = pathname.startsWith("/settings");
+
+  useEffect(() => {
+    if (!confirmSignOutOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !signingOut) setConfirmSignOutOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [confirmSignOutOpen, signingOut]);
 
   const handleSignOut = async () => {
     setSigningOut(true);
     try {
       await fetch("/api/auth/logout", { method: "POST" });
+      setConfirmSignOutOpen(false);
     } finally {
       setSigningOut(false);
       router.replace("/login");
@@ -56,6 +69,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const breadcrumb = (() => {
     if (pathname === "/products/categories") return ["Product", "Categories"];
     if (pathname.startsWith("/products")) return ["Product", "Products"];
+    if (isHeroSection) return ["Hero section"];
     if (isSettings) return ["Settings"];
     return ["Dashboard"];
   })();
@@ -181,6 +195,27 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <Link
+            href="/hero"
+            onClick={onNavigate}
+            aria-current={isHeroSection ? "page" : undefined}
+            className={`group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition ${
+              isHeroSection
+                ? "bg-paper font-semibold text-ink"
+                : "font-medium text-ink/60 hover:bg-paper/60 hover:text-ink"
+            }`}
+          >
+            <HugeiconsIcon
+              icon={Image01Icon}
+              size={18}
+              strokeWidth={1.6}
+              className={
+                isHeroSection ? "text-ink" : "text-ink/45 group-hover:text-ink/75"
+              }
+            />
+            <span className="flex-1 whitespace-nowrap">Hero section</span>
+          </Link>
+
+          <Link
             href="/settings"
             onClick={onNavigate}
             aria-current={isSettings ? "page" : undefined}
@@ -247,7 +282,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               suppressHydrationWarning
-              onClick={handleSignOut}
+              onClick={() => {
+                setMobileOpen(false);
+                setConfirmSignOutOpen(true);
+              }}
               disabled={signingOut}
               aria-label="Sign out"
               className="flex size-8 shrink-0 items-center justify-center rounded-md border border-ink/12 text-ink/55 transition hover:border-ink/35 hover:text-ink disabled:opacity-50"
@@ -365,6 +403,51 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           {children}
         </main>
       </div>
+
+      {confirmSignOutOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            onClick={() => {
+              if (!signingOut) setConfirmSignOutOpen(false);
+            }}
+            className="absolute inset-0 bg-ink/30 backdrop-blur-xs"
+            aria-hidden="true"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="admin-signout-title"
+            className="relative z-10 w-full max-w-sm rounded-xl border border-ink/10 bg-white p-6 shadow-2xl"
+          >
+            <p className="text-xs font-medium text-ink/45">Session</p>
+            <h2 id="admin-signout-title" className="mt-1 text-lg font-semibold text-ink">
+              Sign out of Protees Admin?
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-ink/55">
+              You will need to enter your owner credentials again to manage products, hero slides, and settings.
+            </p>
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={signingOut}
+                onClick={() => setConfirmSignOutOpen(false)}
+                className="inline-flex h-9 items-center justify-center rounded-lg border border-ink/15 px-4 text-xs font-medium text-ink/75 transition hover:border-ink/35 hover:text-ink disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={signingOut}
+                onClick={() => void handleSignOut()}
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-red-600 px-4 text-xs font-medium text-white transition hover:bg-red-700 disabled:opacity-60"
+              >
+                <HugeiconsIcon icon={Logout01Icon} size={14} strokeWidth={1.7} />
+                {signingOut ? "Signing out..." : "Sign out"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
@@ -8,14 +8,17 @@ import {
   ArrowUpRight01Icon,
   Cancel01Icon,
   Delete02Icon,
+  ImageUploadIcon,
   NoteEditIcon,
   Search01Icon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { CategoryCreator } from "@/components/category-creator";
+import { ProductThumb } from "@/components/product-thumb";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { useAdmin } from "@/lib/admin-store";
 import type { AdminCategory } from "@/lib/catalog-seed";
+import { uploadProductImages } from "@/lib/read-image-file";
 
 export function CategoriesManager() {
   const { ready, categories, products, addCategory, updateCategory, deleteCategory } = useAdmin();
@@ -25,7 +28,10 @@ export function CategoriesManager() {
   const [editingHandle, setEditingHandle] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editNote, setEditNote] = useState("");
+  const [editImage, setEditImage] = useState("");
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [bannerError, setBannerError] = useState("");
+  const editFileRef = useRef<HTMLInputElement>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -37,11 +43,32 @@ export function CategoriesManager() {
     setEditingHandle(cat.handle);
     setEditTitle(cat.title);
     setEditNote(cat.note);
+    setEditImage(cat.image ?? "");
     setBannerError("");
   };
 
+  const handleEditImageFile = async (files: FileList | null | undefined) => {
+    const file = files?.[0];
+    if (!file) return;
+    setUploadingImage(true);
+    setBannerError("");
+    try {
+      const [uploaded] = await uploadProductImages([file]);
+      if (uploaded) setEditImage(uploaded.dataUrl);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Could not upload category image.");
+    } finally {
+      setUploadingImage(false);
+      if (editFileRef.current) editFileRef.current.value = "";
+    }
+  };
+
   const saveEdit = async (handle: string) => {
-    const res = await updateCategory(handle, { title: editTitle, note: editNote });
+    const res = await updateCategory(handle, {
+      title: editTitle,
+      note: editNote,
+      image: editImage,
+    });
     if (!res.ok) {
       setBannerError(res.error ?? "Could not update category.");
       return;
@@ -155,8 +182,10 @@ export function CategoriesManager() {
               </thead>
               <tbody className="divide-y divide-ink/6">
                 {filtered.map((cat, idx) => {
-                  const productCount = products.filter((p) => p.category === cat.title).length;
-                  const activeCount = products.filter((p) => p.category === cat.title && p.active).length;
+                  const categoryProducts = products.filter((p) => p.category === cat.title);
+                  const productCount = categoryProducts.length;
+                  const activeCount = categoryProducts.filter((p) => p.active).length;
+                  const previewImage = cat.image || categoryProducts[0]?.image;
                   const isEditing = editingHandle === cat.handle;
 
                   return (
@@ -166,25 +195,75 @@ export function CategoriesManager() {
                       </td>
                       <td className="px-4 py-3.5">
                         {isEditing ? (
-                          <input
-                            type="text"
-                            aria-label="Category name"
-                            value={editTitle}
-                            onChange={(e) => setEditTitle(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                saveEdit(cat.handle);
-                              } else if (e.key === "Escape") {
-                                setEditingHandle(null);
-                              }
-                            }}
-                            className="h-9 w-full min-w-48 rounded-lg border border-ink/20 bg-white px-3 text-sm font-medium text-ink outline-none focus:border-ink"
-                          />
+                          <div className="flex flex-wrap items-center gap-3">
+                            <input
+                              ref={editFileRef}
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => handleEditImageFile(e.target.files)}
+                              className="hidden"
+                            />
+                            <div className="flex items-center gap-2">
+                              {editImage ? (
+                                <span className="relative block size-10 shrink-0 overflow-hidden rounded-md border border-ink/10 bg-paper">
+                                  <ProductThumb src={editImage} alt={editTitle || cat.title} sizes="40px" />
+                                </span>
+                              ) : (
+                                <span className="flex size-10 items-center justify-center rounded-md border border-dashed border-ink/20 bg-[#fafafa] text-ink/35">
+                                  <HugeiconsIcon icon={ImageUploadIcon} size={15} strokeWidth={1.6} />
+                                </span>
+                              )}
+                              <div className="flex flex-col gap-1">
+                                <button
+                                  type="button"
+                                  disabled={uploadingImage}
+                                  onClick={() => editFileRef.current?.click()}
+                                  className="text-left text-[11px] font-medium text-ink/70 underline underline-offset-2 hover:text-ink"
+                                >
+                                  {uploadingImage ? "Uploading..." : editImage ? "Change" : "Upload"}
+                                </button>
+                                {editImage && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditImage("")}
+                                    className="text-left text-[10px] text-red-600 hover:underline"
+                                  >
+                                    Remove
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <input
+                              type="text"
+                              aria-label="Category name"
+                              value={editTitle}
+                              onChange={(e) => setEditTitle(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  void saveEdit(cat.handle);
+                                } else if (e.key === "Escape") {
+                                  setEditingHandle(null);
+                                }
+                              }}
+                              className="h-9 min-w-44 flex-1 rounded-lg border border-ink/20 bg-white px-3 text-sm font-medium text-ink outline-none focus:border-ink"
+                            />
+                          </div>
                         ) : (
-                          <div>
-                            <p className="font-medium text-ink">{cat.title}</p>
-                            <p className="mt-0.5 font-mono text-[11px] text-ink/40">/{cat.handle}</p>
+                          <div className="flex items-center gap-3">
+                            {previewImage ? (
+                              <span className="relative block size-10 shrink-0 overflow-hidden rounded-md border border-ink/10 bg-paper">
+                                <ProductThumb src={previewImage} alt={cat.title} sizes="40px" />
+                              </span>
+                            ) : (
+                              <span className="flex size-10 shrink-0 items-center justify-center rounded-md border border-ink/10 bg-[#fafafa] text-[10px] font-semibold uppercase text-ink/35">
+                                {cat.title.slice(0, 2)}
+                              </span>
+                            )}
+                            <div className="min-w-0">
+                              <p className="font-medium text-ink">{cat.title}</p>
+                              <p className="mt-0.5 font-mono text-[11px] text-ink/40">/{cat.handle}</p>
+                            </div>
                           </div>
                         )}
                       </td>

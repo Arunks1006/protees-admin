@@ -23,7 +23,12 @@ import {
   WhatsappIcon,
 } from "@hugeicons/core-free-icons";
 import { useAdmin } from "@/lib/admin-store";
-import { rupee, type RecentWhatsAppOrder } from "@/lib/catalog-seed";
+import {
+  DEFAULT_WHATSAPP_TEMPLATES,
+  renderWhatsAppTemplate,
+  rupee,
+  type RecentWhatsAppOrder,
+} from "@/lib/catalog-seed";
 
 const STATUS_DOT: Record<RecentWhatsAppOrder["status"], string> = {
   Confirmed: "bg-royal-700",
@@ -43,11 +48,40 @@ const ORDER_STATUS_ITEMS: Array<{ value: RecentWhatsAppOrder["status"]; label: s
   { value: "Expired", label: "Expired" },
 ];
 
+const ALLOWED_STATUS_TRANSITIONS: Record<
+  RecentWhatsAppOrder["status"],
+  RecentWhatsAppOrder["status"][]
+> = {
+  "Pending Chat": ["Confirmed", "Cancelled", "Expired"],
+  Confirmed: ["Dispatched", "Delivered", "Cancelled"],
+  Dispatched: ["Delivered", "Cancelled"],
+  Delivered: [],
+  Cancelled: ["Confirmed"],
+  Expired: ["Confirmed", "Cancelled"],
+};
+
 type OrderFilter = "all" | RecentWhatsAppOrder["status"];
 
 export function DashboardView() {
   const { ready, products, categories, shades, settings, orders, ordersSummary, updateOrderStatus } = useAdmin();
   const [orderFilter, setOrderFilter] = useState<OrderFilter>("all");
+  const [orderStatusError, setOrderStatusError] = useState("");
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+
+  const handleStatusChange = async (order: RecentWhatsAppOrder, nextStatus: RecentWhatsAppOrder["status"]) => {
+    if (nextStatus === order.status) return;
+    setOrderStatusError("");
+    setUpdatingOrderId(order.id);
+    try {
+      await updateOrderStatus(order.id, nextStatus);
+    } catch (err) {
+      setOrderStatusError(
+        err instanceof Error ? err.message : `Could not update status for ${order.id}.`,
+      );
+    } finally {
+      setUpdatingOrderId(null);
+    }
+  };
 
   const metrics = useMemo(() => {
     const activeProducts = products.filter((p) => p.active);
@@ -151,7 +185,20 @@ export function DashboardView() {
   };
 
   const buildOrderReplyUrl = (order: RecentWhatsAppOrder) => {
-    const msg = `Hi ${order.customer}, regarding your Protees order ${order.id} (${order.itemsSummary}): `;
+    const template =
+      settings.whatsappTemplates?.adminOrderReply || DEFAULT_WHATSAPP_TEMPLATES.adminOrderReply;
+    const msg = renderWhatsAppTemplate(
+      template,
+      {
+        customerName: order.customer,
+        brandName: settings.brandName || "Protees",
+        orderId: order.id,
+        itemsSummary: order.itemsSummary,
+        total: rupee(order.total),
+        status: order.status,
+      },
+      { preserveTrailingSpace: true },
+    );
     return `https://wa.me/${settings.whatsappNumber}?text=${encodeURIComponent(msg)}`;
   };
 
@@ -263,6 +310,22 @@ export function DashboardView() {
             })}
           </div>
 
+          {orderStatusError && (
+            <div
+              role="alert"
+              className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+            >
+              <span>{orderStatusError}</span>
+              <button
+                type="button"
+                onClick={() => setOrderStatusError("")}
+                className="text-red-500 hover:text-red-700"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           <div className="mt-4 overflow-x-auto">
             {filteredOrders.length === 0 ? (
               <p className="py-10 text-center text-xs text-ink/50">No orders in this status.</p>
@@ -300,8 +363,9 @@ export function DashboardView() {
                         <Select
                           items={ORDER_STATUS_ITEMS}
                           value={order.status}
+                          disabled={updatingOrderId === order.id}
                           onValueChange={(value) => {
-                            if (value) updateOrderStatus(order.id, value as RecentWhatsAppOrder["status"]);
+                            if (value) void handleStatusChange(order, value as RecentWhatsAppOrder["status"]);
                           }}
                         >
                           <SelectTrigger
@@ -314,12 +378,17 @@ export function DashboardView() {
                           </SelectTrigger>
                           <SelectContent>
                             <SelectGroup>
-                              {ORDER_STATUS_ITEMS.map((item) => (
-                                <SelectItem key={item.value} value={item.value}>
-                                  <span className={`size-1.5 shrink-0 rounded-full ${STATUS_DOT[item.value]}`} />
-                                  {item.label}
-                                </SelectItem>
-                              ))}
+                              {ORDER_STATUS_ITEMS.map((item) => {
+                                const allowedNext = ALLOWED_STATUS_TRANSITIONS[order.status] ?? [];
+                                const selectable =
+                                  item.value === order.status || allowedNext.includes(item.value);
+                                return (
+                                  <SelectItem key={item.value} value={item.value} disabled={!selectable}>
+                                    <span className={`size-1.5 shrink-0 rounded-full ${STATUS_DOT[item.value]}`} />
+                                    {item.label}
+                                  </SelectItem>
+                                );
+                              })}
                             </SelectGroup>
                           </SelectContent>
                         </Select>

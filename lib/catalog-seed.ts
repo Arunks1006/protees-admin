@@ -25,6 +25,24 @@ export type AdminCategory = {
   handle: string;
   title: string;
   note: string;
+  image?: string;
+};
+
+export type HeroSlide = {
+  word: string;
+  title: string;
+  text: string;
+  productSlug: string;
+  cutout: string;
+};
+
+export type WhatsAppTemplates = {
+  orderCheckout: string;
+  returnRequest: string;
+  exchangeInquiry: string;
+  orderInquiry: string;
+  supportInquiry: string;
+  adminOrderReply: string;
 };
 
 export type StoreSettings = {
@@ -41,7 +59,125 @@ export type StoreSettings = {
   upiOnWhatsAppEnabled: boolean;
   exchangeWindowDays: number;
   taxInclusive: boolean;
+  productOfTheWeekSlug?: string;
+  heroEyebrow?: string;
+  heroSlides?: HeroSlide[];
+  whatsappTemplates?: WhatsAppTemplates;
 };
+
+export const DEFAULT_WHATSAPP_TEMPLATES: WhatsAppTemplates = {
+  orderCheckout: [
+    "*{{brand}} — NEW ORDER REQUEST*",
+    "----------------------------------------",
+    "*Order Ref:* {{orderId}}",
+    "{{placedLine}}",
+    "",
+    "*ITEMIZED BAG ({{totalUnits}} {{unitLabel}})*",
+    "{{itemsList}}",
+    "",
+    "*PRICING SUMMARY*",
+    "Subtotal: {{subtotal}}",
+    "Shipping: {{shipping}}",
+    "*Total Payable:* *{{total}}*",
+    "",
+    "{{customerSection}}",
+    "",
+    "{{addressSection}}",
+    "",
+    "{{noteSection}}",
+    "----------------------------------------",
+    "_Payment:_ {{paymentSummary}}",
+    "Please confirm stock availability and share payment/dispatch details.",
+  ].join("\n"),
+  returnRequest: [
+    "*{{brand}} — {{requestTypeUpper}} REQUEST*",
+    "----------------------------------------",
+    "*Order Ref:* {{orderId}}",
+    "*Request Type:* {{requestType}}",
+    "*Item:* {{itemName}}",
+    "{{sizeLines}}",
+    "",
+    "*CUSTOMER & PICKUP DETAILS*",
+    "Name: {{customerName}}",
+    "Phone: {{phone}}",
+    "Pickup Address: {{pickupAddress}}",
+    "",
+    "{{notesSection}}",
+    "----------------------------------------",
+    "Please confirm pickup scheduling and next steps for this request.",
+  ].join("\n"),
+  exchangeInquiry: [
+    "*{{brand}} — {{exchangeDays}}-DAY SIZE EXCHANGE*",
+    "----------------------------------------",
+    "*Order Ref:* {{orderId}}",
+    "",
+    "Hi {{brandName}} team, I would like to request a size exchange under the {{exchangeDays}}-day exchange policy.",
+    "Please share the pickup and replacement availability details.",
+  ].join("\n"),
+  orderInquiry: [
+    "*{{brand}} — ORDER STATUS INQUIRY*",
+    "----------------------------------------",
+    "*Order Ref:* {{orderId}}",
+    "",
+    "Hi {{brandName}} team, I am following up on my order status and dispatch timeline.",
+  ].join("\n"),
+  supportInquiry: [
+    "*{{brand}} — CUSTOMER SUPPORT*",
+    "----------------------------------------",
+    "Hi {{brandName}} team, I would like assistance with sizing, product details, or an order.",
+  ].join("\n"),
+  adminOrderReply:
+    "Hi {{customerName}}, regarding your {{brandName}} order {{orderId}} ({{itemsSummary}}): ",
+};
+
+export function renderWhatsAppTemplate(
+  template: string,
+  variables: Record<string, string | number | undefined>,
+  options?: { preserveTrailingSpace?: boolean },
+): string {
+  const rendered = template
+    .replace(/\r\n/g, "\n")
+    .replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (_, key: string) => {
+      const value = variables[key];
+      return value === undefined ? "" : String(value);
+    })
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/^\n+/, "");
+
+  return options?.preserveTrailingSpace ? rendered : rendered.trim();
+}
+
+export const HERO_DEFAULT_SLIDES: HeroSlide[] = [
+  {
+    word: "Oversized",
+    title: "The Heavyweight",
+    text: "240 GSM drop-shoulder cotton with a structured drape that holds its shape.",
+    productSlug: "heavyweight-oversized-tee",
+    cutout: "/placeholder/onyx.webp",
+  },
+  {
+    word: "Acid Wash",
+    title: "One of One",
+    text: "Hand bio-washed so every piece carries its own pattern. No two alike.",
+    productSlug: "acid-wash-oversized-tee",
+    cutout: "/placeholder/acid.webp",
+  },
+  {
+    word: "Essential",
+    title: "The Everyday Crew",
+    text: "A clean classic fit in combed cotton — the tee you reach for first.",
+    productSlug: "classic-crew-tee",
+    cutout: "/placeholder/sand.webp",
+  },
+  {
+    word: "Fleece",
+    title: "The Pullover",
+    text: "380 GSM brushed fleece, soft inside and built for cooler evenings.",
+    productSlug: "signature-fleece-hoodie",
+    cutout: "/placeholder/olive.webp",
+  },
+];
 
 export type RecentWhatsAppOrder = {
   id: string;
@@ -257,6 +393,9 @@ export const SEED_SETTINGS: StoreSettings = {
   upiOnWhatsAppEnabled: true,
   exchangeWindowDays: 7,
   taxInclusive: true,
+  heroEyebrow: "Season ’26 Collection",
+  heroSlides: HERO_DEFAULT_SLIDES,
+  whatsappTemplates: DEFAULT_WHATSAPP_TEMPLATES,
 };
 
 export const RECENT_ORDERS: RecentWhatsAppOrder[] = [

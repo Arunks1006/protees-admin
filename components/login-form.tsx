@@ -56,14 +56,9 @@ export function LoginForm() {
   return (
     <main className="flex min-h-screen flex-col items-center justify-center bg-[#fafafa] px-4 py-12 text-ink">
       <div className="w-full max-w-md space-y-6">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5 text-ink">
-            <Image src="/logo.svg" alt="" width={28} height={32} priority className="h-7 w-auto" />
-            <Wordmark className="h-5 w-auto" />
-          </div>
-          <span className="rounded-md border border-ink/12 bg-white px-2.5 py-1 text-[11px] font-medium text-ink/60">
-            Admin Console
-          </span>
+        <div className="flex items-center gap-2.5 text-ink">
+          <Image src="/logo.svg" alt="" width={28} height={32} priority className="h-7 w-auto" />
+          <Wordmark className="h-5 w-auto" />
         </div>
 
         <section className="rounded-2xl border border-ink/10 bg-white p-7 shadow-xs sm:p-8">
@@ -142,6 +137,10 @@ export function LoginForm() {
               <div className="h-10 animate-pulse rounded-lg bg-paper/80" />
             </div>
           )}
+
+          <p className="mt-5 text-center text-xs text-ink/45">
+            Powered by <span className="font-medium text-ink/70">V25 Group</span>
+          </p>
         </section>
       </div>
     </main>
