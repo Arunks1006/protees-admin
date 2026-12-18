@@ -23,42 +23,13 @@ import {
   WhatsappIcon,
 } from "@hugeicons/core-free-icons";
 import { useAdmin } from "@/lib/admin-store";
+import { rupee, type RecentWhatsAppOrder } from "@/lib/catalog-seed";
 import {
-  DEFAULT_WHATSAPP_TEMPLATES,
-  renderWhatsAppTemplate,
-  rupee,
-  type RecentWhatsAppOrder,
-} from "@/lib/catalog-seed";
-
-const STATUS_DOT: Record<RecentWhatsAppOrder["status"], string> = {
-  Confirmed: "bg-royal-700",
-  Dispatched: "bg-emerald-600",
-  Delivered: "bg-emerald-700",
-  "Pending Chat": "bg-amber-500",
-  Cancelled: "bg-ink/35",
-  Expired: "bg-red-500",
-};
-
-const ORDER_STATUS_ITEMS: Array<{ value: RecentWhatsAppOrder["status"]; label: string }> = [
-  { value: "Pending Chat", label: "Pending Chat" },
-  { value: "Confirmed", label: "Confirmed" },
-  { value: "Dispatched", label: "Dispatched" },
-  { value: "Delivered", label: "Delivered" },
-  { value: "Cancelled", label: "Cancelled" },
-  { value: "Expired", label: "Expired" },
-];
-
-const ALLOWED_STATUS_TRANSITIONS: Record<
-  RecentWhatsAppOrder["status"],
-  RecentWhatsAppOrder["status"][]
-> = {
-  "Pending Chat": ["Confirmed", "Cancelled", "Expired"],
-  Confirmed: ["Dispatched", "Delivered", "Cancelled"],
-  Dispatched: ["Delivered", "Cancelled"],
-  Delivered: [],
-  Cancelled: ["Confirmed"],
-  Expired: ["Confirmed", "Cancelled"],
-};
+  ALLOWED_STATUS_TRANSITIONS,
+  ORDER_STATUS_ITEMS,
+  STATUS_DOT,
+  buildOrderReplyUrl,
+} from "@/lib/order-helpers";
 
 type OrderFilter = "all" | RecentWhatsAppOrder["status"];
 
@@ -99,12 +70,10 @@ export function DashboardView() {
 
     const confirmedRevenue = ordersSummary.confirmedRevenue;
     const avgOrderValue = ordersSummary.averageConfirmedOrderValue;
-    const pendingOrders = orders.filter((o) => o.status === "Pending Chat");
+    const enquiryOrders = orders.filter((o) => o.status === "Enquiry");
     const confirmedOrders = orders.filter((o) => o.status === "Confirmed");
-    const dispatchedOrders = orders.filter((o) => o.status === "Dispatched");
     const deliveredOrders = orders.filter((o) => o.status === "Delivered");
     const cancelledOrders = orders.filter((o) => o.status === "Cancelled");
-    const expiredOrders = orders.filter((o) => o.status === "Expired");
     const upiVolume = orders.filter((o) => o.payment === "UPI on WhatsApp").reduce((sum, o) => sum + o.total, 0);
     const codVolume = orders.filter((o) => o.payment === "Cash on Delivery").reduce((sum, o) => sum + o.total, 0);
 
@@ -125,12 +94,10 @@ export function DashboardView() {
       ordersVolume: confirmedRevenue,
       pendingChatVolume: ordersSummary.pendingChatVolume,
       avgOrderValue,
-      pendingCount: ordersSummary.countsByStatus["Pending Chat"] ?? pendingOrders.length,
+      enquiryCount: ordersSummary.countsByStatus.Enquiry ?? enquiryOrders.length,
       confirmedCount: ordersSummary.countsByStatus.Confirmed ?? confirmedOrders.length,
-      dispatchedCount: ordersSummary.countsByStatus.Dispatched ?? dispatchedOrders.length,
       deliveredCount: ordersSummary.countsByStatus.Delivered ?? deliveredOrders.length,
       cancelledCount: ordersSummary.countsByStatus.Cancelled ?? cancelledOrders.length,
-      expiredCount: ordersSummary.countsByStatus.Expired ?? expiredOrders.length,
       upiVolume,
       codVolume,
       uncoveredShades,
@@ -143,6 +110,7 @@ export function DashboardView() {
     () => (orderFilter === "all" ? orders : orders.filter((o) => o.status === orderFilter)),
     [orders, orderFilter],
   );
+  const queueOrders = useMemo(() => filteredOrders.slice(0, 5), [filteredOrders]);
 
   const maxCatCount = Math.max(1, ...categories.map((c) => products.filter((p) => p.category === c.title).length));
 
@@ -154,11 +122,11 @@ export function DashboardView() {
       icon: WhatsappIcon,
     },
     {
-      label: "Pending WhatsApp chats",
-      value: ready ? String(metrics.pendingCount) : "—",
-      sub: `${metrics.confirmedCount} confirmed · ${metrics.dispatchedCount} dispatched`,
+      label: "WhatsApp enquiries",
+      value: ready ? String(metrics.enquiryCount) : "—",
+      sub: `${metrics.confirmedCount} confirmed · ${metrics.deliveredCount} delivered`,
       icon: AlertCircleIcon,
-      badgeDot: metrics.pendingCount > 0 ? "bg-amber-500" : "bg-emerald-600",
+      badgeDot: metrics.enquiryCount > 0 ? "bg-amber-500" : "bg-emerald-600",
     },
     {
       label: "Live catalog",
@@ -176,30 +144,10 @@ export function DashboardView() {
 
   const orderStatusCounts: Record<OrderFilter, number> = {
     all: orders.length,
-    "Pending Chat": metrics.pendingCount,
+    Enquiry: metrics.enquiryCount,
     Confirmed: metrics.confirmedCount,
-    Dispatched: metrics.dispatchedCount,
     Delivered: metrics.deliveredCount,
     Cancelled: metrics.cancelledCount,
-    Expired: metrics.expiredCount,
-  };
-
-  const buildOrderReplyUrl = (order: RecentWhatsAppOrder) => {
-    const template =
-      settings.whatsappTemplates?.adminOrderReply || DEFAULT_WHATSAPP_TEMPLATES.adminOrderReply;
-    const msg = renderWhatsAppTemplate(
-      template,
-      {
-        customerName: order.customer,
-        brandName: settings.brandName || "Protees",
-        orderId: order.id,
-        itemsSummary: order.itemsSummary,
-        total: rupee(order.total),
-        status: order.status,
-      },
-      { preserveTrailingSpace: true },
-    );
-    return `https://wa.me/${settings.whatsappNumber}?text=${encodeURIComponent(msg)}`;
   };
 
   const totalVolumeSafe = Math.max(1, metrics.ordersVolume);
@@ -211,15 +159,15 @@ export function DashboardView() {
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-ink/8 pb-6">
         <div>
-          <div className="flex items-center gap-2.5">
-            <p className="text-xs font-medium text-ink/45">Owner overview</p>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-ink/10 bg-white px-2.5 py-0.5 text-[11px] font-medium text-ink/70">
-              <span className={`size-1.5 rounded-full ${metrics.pendingCount > 0 ? "bg-amber-500" : "bg-emerald-600"}`} />
-              {metrics.pendingCount > 0
-                ? `${metrics.pendingCount} ${metrics.pendingCount === 1 ? "order needs reply" : "orders need reply"}`
-                : "All chats replied"}
-            </span>
-          </div>
+            <div className="flex items-center gap-2.5">
+              <p className="text-xs font-medium text-ink/45">Owner overview</p>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-ink/10 bg-white px-2.5 py-0.5 text-[11px] font-medium text-ink/70">
+                <span className={`size-1.5 rounded-full ${metrics.enquiryCount > 0 ? "bg-amber-500" : "bg-emerald-600"}`} />
+                {metrics.enquiryCount > 0
+                  ? `${metrics.enquiryCount} ${metrics.enquiryCount === 1 ? "enquiry needs reply" : "enquiries need reply"}`
+                  : "All enquiries handled"}
+              </span>
+            </div>
           <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">{settings.brandName}</h1>
           <p className="mt-1 text-sm text-ink/55">
             Live fulfillment queue, catalog coverage, and store rules for {settings.location}.
@@ -289,7 +237,7 @@ export function DashboardView() {
 
           {/* Order status filter tabs */}
           <div className="mt-4 flex flex-wrap gap-1.5">
-            {(["all", "Pending Chat", "Confirmed", "Dispatched", "Delivered", "Expired"] as const).map((tab) => {
+            {(["all", "Enquiry", "Confirmed", "Delivered", "Cancelled"] as const).map((tab) => {
               const active = orderFilter === tab;
               return (
                 <button
@@ -342,7 +290,9 @@ export function DashboardView() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-ink/6">
-                  {filteredOrders.map((order) => (
+                  {queueOrders.map((order) => {
+                    const replyUrl = buildOrderReplyUrl(order, settings);
+                    return (
                     <tr key={order.id} className="align-top transition hover:bg-[#fafafa]/70">
                       <td className="py-3.5 pr-4">
                         <p className="text-xs font-semibold text-ink">{order.id}</p>
@@ -350,7 +300,10 @@ export function DashboardView() {
                       </td>
                       <td className="py-3.5 pr-4">
                         <p className="text-xs font-medium text-ink">{order.customer}</p>
-                        <p className="mt-0.5 text-[11px] text-ink/45">{order.city}</p>
+                        <p className="mt-0.5 text-[11px] text-ink/45">
+                          {order.city}
+                          {order.phone ? ` · ${order.phone}` : ""}
+                        </p>
                       </td>
                       <td className="max-w-xs py-3.5 pr-4">
                         <p className="text-xs leading-relaxed text-ink/75">{order.itemsSummary}</p>
@@ -394,21 +347,48 @@ export function DashboardView() {
                         </Select>
                       </td>
                       <td className="py-3.5 text-right">
-                        <a
-                          href={buildOrderReplyUrl(order)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex h-8 items-center gap-1 rounded-md border border-ink/12 bg-white px-2.5 text-[11px] font-medium text-ink/75 transition hover:border-ink/35 hover:text-ink"
-                        >
-                          Reply <HugeiconsIcon icon={ArrowUpRight01Icon} size={12} strokeWidth={1.6} />
-                        </a>
+                        {replyUrl ? (
+                          <a
+                            href={replyUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={`WhatsApp ${order.customer} (${order.phone})`}
+                            aria-label={`Reply to ${order.customer} on WhatsApp`}
+                            className="inline-flex h-8 items-center gap-1 rounded-md border border-ink/12 bg-white px-2.5 text-[11px] font-medium text-ink/75 transition hover:border-ink/35 hover:text-ink"
+                          >
+                            Reply <HugeiconsIcon icon={ArrowUpRight01Icon} size={12} strokeWidth={1.6} />
+                          </a>
+                        ) : (
+                          <span
+                            title="Customer phone number unavailable"
+                            className="inline-flex h-8 cursor-not-allowed items-center rounded-md border border-ink/8 bg-[#fafafa] px-2.5 text-[11px] font-medium text-ink/35"
+                          >
+                            No phone
+                          </span>
+                        )}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             )}
           </div>
+
+          {orders.length > 0 && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-ink/8 pt-4">
+              <p className="text-xs text-ink/50">
+                Showing {queueOrders.length} of {filteredOrders.length}{" "}
+                {filteredOrders.length === 1 ? "order" : "orders"}
+              </p>
+              <Link
+                href="/orders"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ink/15 bg-white px-3 text-xs font-medium text-ink transition hover:border-ink"
+              >
+                View more <HugeiconsIcon icon={ArrowRight02Icon} size={13} strokeWidth={1.7} />
+              </Link>
+            </div>
+          )}
         </section>
 
         {/* Right Owner Column: Payment Split + Catalog Checklist + Rules */}
@@ -445,12 +425,12 @@ export function DashboardView() {
             </div>
 
             <div className="mt-5 grid grid-cols-3 gap-2 border-t border-ink/8 pt-4 text-center">
-              {(["Pending Chat", "Confirmed", "Dispatched"] as const).map((st) => (
+              {(["Enquiry", "Confirmed", "Delivered"] as const).map((st) => (
                 <div key={st} className="rounded-lg bg-[#fafafa] px-2 py-2">
                   <p className="text-sm font-semibold tabular-nums text-ink">{orderStatusCounts[st]}</p>
                   <p className="mt-0.5 flex items-center justify-center gap-1 text-[10px] text-ink/50">
                     <span className={`size-1.5 rounded-full ${STATUS_DOT[st]}`} />
-                    {st === "Pending Chat" ? "Pending" : st}
+                    {st}
                   </p>
                 </div>
               ))}

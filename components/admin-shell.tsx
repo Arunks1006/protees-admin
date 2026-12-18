@@ -14,6 +14,7 @@ import {
   Menu02Icon,
   Package01Icon,
   Settings01Icon,
+  ShoppingBag02Icon,
   WhatsappIcon,
 } from "@hugeicons/core-free-icons";
 import { ActionTooltip } from "@/components/ui/tooltip";
@@ -40,10 +41,13 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const [signingOut, setSigningOut] = useState(false);
 
   const isLogin = pathname.startsWith("/login");
+  const isOrders = pathname.startsWith("/orders");
   const isProductSection = pathname.startsWith("/products");
   const isHeroSection = pathname.startsWith("/hero");
   const isDashboard = pathname === "/";
   const isSettings = pathname.startsWith("/settings");
+
+  const enquiryCount = orders.filter((o) => o.status === "Enquiry").length;
 
   useEffect(() => {
     if (!confirmSignOutOpen) return;
@@ -69,6 +73,11 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const breadcrumb = (() => {
     if (pathname === "/products/categories") return ["Product", "Categories"];
     if (pathname.startsWith("/products")) return ["Product", "Products"];
+    if (pathname.startsWith("/orders/")) {
+      const detailId = pathname.slice("/orders/".length);
+      return ["Orders", decodeURIComponent(detailId)];
+    }
+    if (isOrders) return ["Orders"];
     if (isHeroSection) return ["Hero section"];
     if (isSettings) return ["Settings"];
     return ["Dashboard"];
@@ -134,6 +143,32 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               }
             />
             <span className="flex-1 whitespace-nowrap">Dashboard</span>
+          </Link>
+
+          <Link
+            href="/orders"
+            onClick={onNavigate}
+            aria-current={isOrders ? "page" : undefined}
+            className={`group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition ${
+              isOrders
+                ? "bg-paper font-semibold text-ink"
+                : "font-medium text-ink/60 hover:bg-paper/60 hover:text-ink"
+            }`}
+          >
+            <HugeiconsIcon
+              icon={ShoppingBag02Icon}
+              size={18}
+              strokeWidth={1.6}
+              className={
+                isOrders ? "text-ink" : "text-ink/45 group-hover:text-ink/75"
+              }
+            />
+            <span className="flex-1 whitespace-nowrap">Orders</span>
+            {enquiryCount > 0 && (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-amber-800">
+                {enquiryCount}
+              </span>
+            )}
           </Link>
 
           <div>
@@ -251,7 +286,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             +{settings.whatsappNumber}
           </p>
           <p className="mt-1 text-xs text-ink/50">
-            {orders.filter((o) => o.status === "Pending Chat").length} pending ·{" "}
+            {enquiryCount} enquiries ·{" "}
             {products.filter((p) => p.active).length} active styles
           </p>
           <Link

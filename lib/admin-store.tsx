@@ -19,6 +19,7 @@ import {
   type StoreSettings,
   type Swatch,
 } from "./catalog-seed";
+import { normalizeOrderStatus } from "./order-helpers";
 
 export type OrdersSummary = {
   totalOrders: number;
@@ -49,6 +50,7 @@ type AdminContextValue = {
   orders: RecentWhatsAppOrder[];
   ordersSummary: OrdersSummary;
   addProduct: (product: AdminProduct) => Promise<void>;
+  bulkAddProducts: (items: AdminProduct[]) => Promise<AdminProduct[]>;
   updateProduct: (slug: string, next: AdminProduct) => Promise<void>;
   deleteProduct: (slug: string) => Promise<void>;
   duplicateProduct: (slug: string) => Promise<void>;
@@ -59,7 +61,12 @@ type AdminContextValue = {
   addShade: (shade: Swatch) => Promise<void>;
   removeShade: (name: string) => Promise<void>;
   updateSettings: (patch: Partial<StoreSettings>) => Promise<void>;
-  updateOrderStatus: (id: string, status: RecentWhatsAppOrder["status"]) => Promise<void>;
+  updateOrderStatus: (
+    id: string,
+    status: RecentWhatsAppOrder["status"],
+    extra?: { note?: string; tracking?: RecentWhatsAppOrder["tracking"] },
+  ) => Promise<void>;
+  findOrderById: (id: string) => Promise<RecentWhatsAppOrder | null>;
 };
 
 const EMPTY_SUMMARY: OrdersSummary = {
@@ -68,12 +75,10 @@ const EMPTY_SUMMARY: OrdersSummary = {
   pendingChatVolume: 0,
   averageConfirmedOrderValue: 0,
   countsByStatus: {
-    "Pending Chat": 0,
+    Enquiry: 0,
     Confirmed: 0,
-    Dispatched: 0,
     Delivered: 0,
     Cancelled: 0,
-    Expired: 0,
   },
 };
 
@@ -88,13 +93,47 @@ const INITIAL_STATE: AdminState = {
 
 type BackendOrderDto = {
   orderId: string;
-  customer: { name: string; phone: string };
-  address?: { city?: string };
-  items: Array<{ name: string; size: string; qty: number }>;
+  customer: { name: string; phone: string; email?: string };
+  address?: {
+    label?: string;
+    recipient?: string;
+    phone?: string;
+    line1?: string;
+    landmark?: string;
+    city?: string;
+    state?: string;
+    pincode?: string;
+  };
+  items: Array<{
+    slug: string;
+    name: string;
+    colour: string;
+    size: string;
+    qty: number;
+    price: number;
+    lineTotal: number;
+    image?: string;
+  }>;
+  subtotal?: number;
+  shipping?: number;
   total: number;
   note?: string;
-  status: RecentWhatsAppOrder["status"];
+  tracking?: {
+    courier?: string;
+    trackingNumber?: string;
+    trackingUrl?: string;
+  };
+  status: string;
+  statusHistory?: Array<{
+    status: string;
+    at: string;
+    note?: string;
+    updatedBy?: string;
+  }>;
   createdAt: string;
+  confirmedAt?: string;
+  updatedAt?: string;
+  expiresAt?: string;
 };
 
 function formatOrderDate(iso: string): string {
@@ -110,18 +149,44 @@ function formatOrderDate(iso: string): string {
   }
 }
 
+function formatAddressSummary(addr?: BackendOrderDto["address"]): string {
+  if (!addr) return "";
+  const street = [addr.line1, addr.landmark].filter(Boolean).join(", ");
+  const region = [addr.city, addr.state].filter(Boolean).join(", ");
+  const tail = addr.pincode ? `${region}${region ? " - " : ""}${addr.pincode}` : region;
+  return [street, tail].filter(Boolean).join(", ");
+}
+
 function mapBackendOrder(o: BackendOrderDto): RecentWhatsAppOrder {
   return {
     id: o.orderId,
     customer: o.customer?.name || "Customer",
-    phone: o.customer?.phone,
+    phone: o.customer?.phone || o.address?.phone,
+    email: o.customer?.email,
+    recipient: o.address?.recipient,
+    addressLabel: o.address?.label,
+    addressPhone: o.address?.phone,
     city: o.address?.city || "India",
+    addressSummary: formatAddressSummary(o.address),
     itemsSummary:
       o.items?.map((i) => `${i.name} (${i.size}) × ${i.qty}`).join(", ") || "Order items",
+    items: o.items,
+    subtotal: o.subtotal,
+    shipping: o.shipping,
     total: o.total,
     payment: o.note?.toLowerCase().includes("cod") ? "Cash on Delivery" : "UPI on WhatsApp",
-    status: o.status,
+    status: normalizeOrderStatus(o.status),
+    statusHistory: o.statusHistory?.map((entry) => ({
+      ...entry,
+      status: normalizeOrderStatus(entry.status),
+    })),
+    note: o.note,
+    tracking: o.tracking,
     date: formatOrderDate(o.createdAt),
+    createdAt: o.createdAt,
+    confirmedAt: o.confirmedAt,
+    updatedAt: o.updatedAt,
+    expiresAt: o.expiresAt,
   };
 }
 
@@ -169,7 +234,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
         proxyJson<{ data: AdminCategory[] }>("/categories"),
         proxyJson<{ data: Swatch[] }>("/shades"),
         proxyJson<{ data: StoreSettings }>("/settings"),
-        proxyJson<{ data: BackendOrderDto[] }>("/orders?limit=50"),
+        proxyJson<{ data: BackendOrderDto[] }>("/orders?limit=100"),
         proxyJson<{ data: OrdersSummary }>("/orders/summary"),
       ]);
 
@@ -211,6 +276,21 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       products: [res.data, ...prev.products],
     }));
+  }, []);
+
+  const bulkAddProducts = useCallback(async (items: AdminProduct[]): Promise<AdminProduct[]> => {
+    const res = await proxyJson<{ data: AdminProduct[] }>("/products/bulk", {
+      method: "POST",
+      body: JSON.stringify({ items }),
+    });
+    const created = res.data ?? [];
+    if (created.length > 0) {
+      setState((prev) => ({
+        ...prev,
+        products: [...created, ...prev.products],
+      }));
+    }
+    return created;
   }, []);
 
   const updateProduct = useCallback(
@@ -408,13 +488,17 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const updateOrderStatus = useCallback(
-    async (id: string, status: RecentWhatsAppOrder["status"]) => {
+    async (
+      id: string,
+      status: RecentWhatsAppOrder["status"],
+      extra?: { note?: string; tracking?: RecentWhatsAppOrder["tracking"] },
+    ) => {
       await proxyJson(`/orders/${encodeURIComponent(id)}`, {
         method: "PATCH",
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status, ...extra }),
       });
       const [ordersRes, summaryRes] = await Promise.all([
-        proxyJson<{ data: BackendOrderDto[] }>("/orders?limit=50"),
+        proxyJson<{ data: BackendOrderDto[] }>("/orders?limit=100"),
         proxyJson<{ data: OrdersSummary }>("/orders/summary"),
       ]);
       setState((prev) => ({
@@ -425,6 +509,16 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
     },
     [],
   );
+
+  const findOrderById = useCallback(async (id: string): Promise<RecentWhatsAppOrder | null> => {
+    const clean = id.trim().toUpperCase();
+    if (!clean) return null;
+    const res = await proxyJson<{ data: BackendOrderDto[] }>(
+      `/orders?search=${encodeURIComponent(clean)}&limit=10`,
+    );
+    const match = (res.data ?? []).find((o) => o.orderId.toUpperCase() === clean);
+    return match ? mapBackendOrder(match) : null;
+  }, []);
 
   const effectiveReady = pathname.startsWith("/login") || ready;
 
@@ -439,6 +533,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       orders: state.orders,
       ordersSummary: state.ordersSummary,
       addProduct,
+      bulkAddProducts,
       updateProduct,
       deleteProduct,
       duplicateProduct,
@@ -450,12 +545,14 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       removeShade,
       updateSettings,
       updateOrderStatus,
+      findOrderById,
     }),
     [
       effectiveReady,
       syncError,
       state,
       addProduct,
+      bulkAddProducts,
       updateProduct,
       deleteProduct,
       duplicateProduct,
@@ -467,6 +564,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       removeShade,
       updateSettings,
       updateOrderStatus,
+      findOrderById,
     ],
   );
 

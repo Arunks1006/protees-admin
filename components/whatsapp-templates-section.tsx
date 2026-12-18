@@ -145,7 +145,7 @@ export function WhatsAppTemplatesSection({
       notesSection: "*ADDITIONAL DETAILS*\nNeeds slightly relaxed chest fit.",
       exchangeDays: exchangeDays || 7,
       itemsSummary: "Classic Pique Cotton Polo (L) × 2",
-      status: "Pending Chat",
+      status: "Enquiry",
     }),
     [brandName, exchangeDays],
   );

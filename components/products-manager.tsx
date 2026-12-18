@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Add01Icon,
@@ -14,6 +15,7 @@ import {
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { ProductThumb } from "@/components/product-thumb";
+import { ProductBulkImportModal } from "@/components/product-bulk-import-modal";
 import { ShadeCreator } from "@/components/shade-creator";
 import {
   Select,
@@ -26,11 +28,14 @@ import {
 } from "@/components/ui/select";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { useAdmin } from "@/lib/admin-store";
-import { uploadProductImages } from "@/lib/read-image-file";
+import { uploadProductImages, verifyImageLink } from "@/lib/read-image-file";
 import {
+  PRODUCT_SIZES,
+  pickDefaultSpotlightProduct,
   rupee,
   type AdminCategory,
   type AdminProduct,
+  type ProductSize,
   type Swatch,
 } from "@/lib/catalog-seed";
 
@@ -81,13 +86,19 @@ function normalizeImages(product: Pick<AdminProduct, "image" | "images">): strin
   return product.image ? [product.image] : [];
 }
 
+function normalizeProductSizes(sizes?: readonly ProductSize[]): ProductSize[] {
+  if (!sizes || sizes.length === 0) return [...PRODUCT_SIZES];
+  const selected = new Set(sizes);
+  const canonical = PRODUCT_SIZES.filter((size) => selected.has(size));
+  return canonical.length > 0 ? canonical : [...PRODUCT_SIZES];
+}
+
 function ProductForm({
   initial,
   isNew,
   categories,
   shades,
   onAddShade,
-  onRemoveShade,
   onSave,
   onCancel,
 }: {
@@ -96,7 +107,6 @@ function ProductForm({
   categories: AdminCategory[];
   shades: Swatch[];
   onAddShade: (shade: Swatch) => void;
-  onRemoveShade: (name: string) => void;
   onSave: (product: AdminProduct) => Promise<void> | void;
   onCancel: () => void;
 }) {
@@ -106,6 +116,7 @@ function ProductForm({
       ...initial,
       image: initialImages[0] ?? "",
       images: initialImages,
+      sizes: normalizeProductSizes(initial.sizes),
     };
   });
   const [slugTouched, setSlugTouched] = useState(!isNew);
@@ -113,12 +124,55 @@ function ProductForm({
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [imageLinkInput, setImageLinkInput] = useState("");
+  const [verifyingLink, setVerifyingLink] = useState(false);
+  const [imageLinkError, setImageLinkError] = useState("");
   const [saving, setSaving] = useState(false);
   const [showShadeCreator, setShowShadeCreator] = useState(false);
   const [imageMetaByUrl, setImageMetaByUrl] = useState<Record<string, { name: string; format: string; sizeLabel: string }>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const gallery = useMemo(() => normalizeImages(form), [form]);
+  const selectedSizes = useMemo(() => form.sizes ?? [...PRODUCT_SIZES], [form.sizes]);
+
+  const handleAddImageLink = async () => {
+    setImageLinkError("");
+    setError("");
+
+    if (gallery.length >= MAX_PRODUCT_IMAGES) {
+      setImageLinkError(
+        `Maximum ${MAX_PRODUCT_IMAGES} images allowed per product. Remove an image to add another.`,
+      );
+      return;
+    }
+
+    setVerifyingLink(true);
+    try {
+      const verifiedUrl = await verifyImageLink(imageLinkInput);
+      if (gallery.includes(verifiedUrl)) {
+        setImageLinkError("This image link is already added to this product.");
+        return;
+      }
+
+      setForm((prev) => {
+        const nextImages = [...normalizeImages(prev), verifiedUrl].slice(0, MAX_PRODUCT_IMAGES);
+        return {
+          ...prev,
+          image: nextImages[0] ?? "",
+          images: nextImages,
+        };
+      });
+      setImageMetaByUrl((prev) => ({
+        ...prev,
+        [verifiedUrl]: { name: verifiedUrl, format: "LINK", sizeLabel: "Verified URL" },
+      }));
+      setImageLinkInput("");
+    } catch (err) {
+      setImageLinkError(err instanceof Error ? err.message : "Invalid image link.");
+    } finally {
+      setVerifyingLink(false);
+    }
+  };
 
   const handleImageFiles = async (fileList: FileList | null | undefined) => {
     const files = Array.from(fileList ?? []);
@@ -203,6 +257,28 @@ function ProductForm({
     });
   };
 
+  const toggleSize = (size: ProductSize) => {
+    setForm((prev) => {
+      const current = prev.sizes ?? [...PRODUCT_SIZES];
+      const nextSet = new Set(current);
+      if (nextSet.has(size)) nextSet.delete(size);
+      else nextSet.add(size);
+      return {
+        ...prev,
+        sizes: PRODUCT_SIZES.filter((item) => nextSet.has(item)),
+      };
+    });
+    setError("");
+  };
+
+  const applySizePreset = (preset: readonly ProductSize[]) => {
+    setForm((prev) => ({
+      ...prev,
+      sizes: PRODUCT_SIZES.filter((item) => preset.includes(item)),
+    }));
+    setError("");
+  };
+
   const discountPct = form.mrp > 0 ? Math.max(0, Math.round((1 - form.price / form.mrp) * 100)) : 0;
 
   const submit = async (e: React.FormEvent) => {
@@ -220,8 +296,12 @@ function ProductForm({
       setError("Select at least one fabric shade swatch.");
       return;
     }
+    if (!selectedSizes.length) {
+      setError("Select at least one available size.");
+      return;
+    }
     if (!gallery.length) {
-      setError("Please upload at least one product image.");
+      setError("Please upload at least one product image or add an image link.");
       return;
     }
     setError("");
@@ -235,6 +315,7 @@ function ProductForm({
         ...form,
         image: gallery[0],
         images: gallery,
+        sizes: normalizeProductSizes(selectedSizes),
         name: form.name.trim(),
         slug: finalSlug,
         description: form.description.trim(),
@@ -412,7 +493,16 @@ function ProductForm({
               items={shades.map((s) => ({ value: s.name, label: s.name }))}
               value={form.colour}
               onValueChange={(value) => {
-                if (value) setForm((prev) => ({ ...prev, colour: value }));
+                if (!value) return;
+                setForm((prev) => {
+                  const picked = shades.find((s) => s.name === value);
+                  const hasPicked = prev.swatches.some((x) => x.name === value);
+                  return {
+                    ...prev,
+                    colour: value,
+                    swatches: !hasPicked && picked ? [picked, ...prev.swatches] : prev.swatches,
+                  };
+                });
               }}
             >
               <SelectTrigger id="prod-colour" className="mt-1.5 w-full">
@@ -471,50 +561,102 @@ function ProductForm({
           <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
             {shades.map((s) => {
               const on = form.swatches.some((x) => x.name === s.name);
+              const isPrimary = on && form.colour === s.name;
               return (
-                <div key={s.name} className="group relative">
-                  <button
-                    type="button"
-                    onClick={() => toggleSwatch(s)}
-                    aria-pressed={on}
-                    className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition ${
-                      on ? "border-ink bg-paper font-semibold text-ink" : "border-ink/12 text-ink/65 hover:border-ink/35"
-                    }`}
+                <button
+                  key={s.name}
+                  type="button"
+                  onClick={() => toggleSwatch(s)}
+                  aria-pressed={on}
+                  className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition ${
+                    on ? "border-ink bg-paper font-semibold text-ink" : "border-ink/12 text-ink/65 hover:border-ink/35"
+                  }`}
+                >
+                  <span
+                    className="flex size-4 shrink-0 items-center justify-center rounded-full ring-1 ring-ink/15"
+                    style={{ background: s.hex }}
                   >
-                    <span
-                      className="flex size-4 shrink-0 items-center justify-center rounded-full ring-1 ring-ink/15"
-                      style={{ background: s.hex }}
-                    >
-                      {on && <HugeiconsIcon icon={Tick02Icon} size={10} strokeWidth={2.5} className="text-white mix-blend-difference" />}
+                    {on && <HugeiconsIcon icon={Tick02Icon} size={10} strokeWidth={2.5} className="text-white mix-blend-difference" />}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                  {isPrimary && (
+                    <span className="shrink-0 rounded bg-ink/8 px-1.5 py-0.5 text-[9px] font-medium text-ink/65">
+                      Primary
                     </span>
-                    <span className="truncate">{s.name}</span>
-                  </button>
-                  {shades.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onRemoveShade(s.name);
-                        setForm((prev) => {
-                          const next = prev.swatches.filter((x) => x.name !== s.name);
-                          const remaining = shades.filter((x) => x.name !== s.name);
-                          return {
-                            ...prev,
-                            swatches: next,
-                            colour: prev.colour === s.name ? (next[0]?.name ?? remaining[0]?.name ?? "") : prev.colour,
-                          };
-                        });
-                      }}
-                      aria-label={`Remove ${s.name} color`}
-                      title={`Remove ${s.name}`}
-                      className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border border-ink/15 bg-white text-ink/55 shadow-xs transition hover:border-red-500 hover:text-red-600 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
-                    >
-                      <HugeiconsIcon icon={Cancel01Icon} size={10} strokeWidth={2.2} />
-                    </button>
                   )}
-                </div>
+                </button>
               );
             })}
           </div>
+          <p className="mt-1.5 text-[11px] text-ink/45">
+            Click to select shades for this product · Manage or remove global shades in{" "}
+            <Link href="/settings#fabric-shades" className="font-medium text-ink/70 underline underline-offset-2 hover:text-ink">
+              Settings
+            </Link>
+            .
+          </p>
+        </div>
+
+        <div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className={labelCls}>Available sizes</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => applySizePreset(["S", "M", "L"])}
+                className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                  selectedSizes.length === 3 &&
+                  selectedSizes[0] === "S" &&
+                  selectedSizes[1] === "M" &&
+                  selectedSizes[2] === "L"
+                    ? "border-ink bg-ink text-white"
+                    : "border-ink/15 text-ink/65 hover:border-ink/35 hover:text-ink"
+                }`}
+              >
+                Up to L
+              </button>
+              <button
+                type="button"
+                onClick={() => applySizePreset(PRODUCT_SIZES)}
+                className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                  selectedSizes.length === PRODUCT_SIZES.length
+                    ? "border-ink bg-ink text-white"
+                    : "border-ink/15 text-ink/65 hover:border-ink/35 hover:text-ink"
+                }`}
+              >
+                All (S–3XL)
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-6">
+            {PRODUCT_SIZES.map((size) => {
+              const on = selectedSizes.includes(size);
+              return (
+                <button
+                  key={size}
+                  type="button"
+                  onClick={() => toggleSize(size)}
+                  aria-pressed={on}
+                  className={`flex h-9 items-center justify-center gap-1.5 rounded-lg border text-xs transition ${
+                    on
+                      ? "border-ink bg-paper font-semibold text-ink"
+                      : "border-ink/12 text-ink/55 hover:border-ink/35 hover:text-ink"
+                  }`}
+                >
+                  {on && <HugeiconsIcon icon={Tick02Icon} size={12} strokeWidth={2.5} className="text-ink" />}
+                  <span>{size}</span>
+                </button>
+              );
+            })}
+          </div>
+          {selectedSizes.length === 0 ? (
+            <p className="mt-1.5 text-[11px] font-medium text-red-600">Select at least one available size.</p>
+          ) : (
+            <p className="mt-1.5 text-[11px] text-ink/45">
+              Customers will only see: {selectedSizes.join(", ")}
+            </p>
+          )}
         </div>
 
         <div>
@@ -643,6 +785,45 @@ function ProductForm({
               </button>
             )}
           </div>
+
+          <div className="mt-2.5">
+            <label htmlFor="prod-image-link" className="text-[11px] font-medium text-ink/55">
+              Or add image by URL
+            </label>
+            <div className="mt-1 flex items-center gap-2">
+              <input
+                id="prod-image-link"
+                type="url"
+                value={imageLinkInput}
+                onChange={(e) => {
+                  setImageLinkInput(e.target.value);
+                  if (imageLinkError) setImageLinkError("");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void handleAddImageLink();
+                  }
+                }}
+                disabled={verifyingLink || gallery.length >= MAX_PRODUCT_IMAGES}
+                placeholder="https://example.com/product-photo.jpg"
+                className="h-9 flex-1 rounded-lg border border-ink/15 bg-white px-3 text-xs text-ink outline-none transition placeholder:text-ink/35 focus:border-ink disabled:cursor-not-allowed disabled:bg-paper/60"
+              />
+              <button
+                type="button"
+                onClick={() => void handleAddImageLink()}
+                disabled={verifyingLink || !imageLinkInput.trim() || gallery.length >= MAX_PRODUCT_IMAGES}
+                className="h-9 shrink-0 rounded-lg border border-ink/20 bg-white px-3.5 text-xs font-medium text-ink transition hover:border-ink disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {verifyingLink ? "Verifying..." : "Add link"}
+              </button>
+            </div>
+            {imageLinkError && (
+              <p role="alert" className="mt-1.5 text-xs font-medium text-red-600">
+                {imageLinkError}
+              </p>
+            )}
+          </div>
         </div>
 
         <div>
@@ -711,7 +892,7 @@ function ProductForm({
         </button>
         <button
           type="submit"
-          disabled={saving || uploading}
+          disabled={saving || uploading || verifyingLink}
           className="h-10 rounded-lg bg-ink px-5 text-xs font-medium text-white transition hover:bg-ink/85 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {saving ? (isNew ? "Adding..." : "Saving...") : isNew ? "Add product" : "Save changes"}
@@ -729,12 +910,12 @@ export function ProductsManager() {
     shades,
     settings,
     addProduct,
+    bulkAddProducts,
     updateProduct,
     deleteProduct,
     duplicateProduct,
     toggleProductActive,
     addShade,
-    removeShade,
     updateSettings,
   } = useAdmin();
 
@@ -747,6 +928,36 @@ export function ProductsManager() {
   const [drawer, setDrawer] = useState<{ mode: "closed" } | { mode: "new" } | { mode: "edit"; slug: string }>({
     mode: "closed",
   });
+  const [bulkImportOpen, setBulkImportOpen] = useState(false);
+  const [pendingDeleteProduct, setPendingDeleteProduct] = useState<AdminProduct | null>(null);
+  const [deletingProduct, setDeletingProduct] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+
+  useEffect(() => {
+    if (!pendingDeleteProduct) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !deletingProduct) {
+        setPendingDeleteProduct(null);
+        setDeleteError("");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pendingDeleteProduct, deletingProduct]);
+
+  const confirmDeleteProduct = async () => {
+    if (!pendingDeleteProduct || deletingProduct) return;
+    setDeletingProduct(true);
+    setDeleteError("");
+    try {
+      await deleteProduct(pendingDeleteProduct.slug);
+      setPendingDeleteProduct(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "Could not delete product.");
+    } finally {
+      setDeletingProduct(false);
+    }
+  };
 
   useEffect(() => {
     if (drawer.mode === "closed") return;
@@ -785,6 +996,7 @@ export function ProductsManager() {
     image: "",
     images: [],
     swatches: shades.length >= 8 ? [shades[5], shades[7]] : shades.slice(0, 2),
+    sizes: [...PRODUCT_SIZES],
     rating: 4.8,
     reviews: 0,
     label: "New",
@@ -799,7 +1011,7 @@ export function ProductsManager() {
   const activeProducts = useMemo(() => products.filter((p) => p.active), [products]);
   const spotlightOptions = useMemo(
     () => [
-      { value: "auto", label: "Automatic (first active product)" },
+      { value: "auto", label: "Automatic (oldest active product)" },
       ...activeProducts.map((p) => ({ value: p.slug, label: p.name })),
     ],
     [activeProducts],
@@ -807,7 +1019,7 @@ export function ProductsManager() {
   const currentSpotlightSlug = settings.productOfTheWeekSlug ?? "";
   const spotlightProduct =
     (currentSpotlightSlug ? activeProducts.find((p) => p.slug === currentSpotlightSlug) : undefined) ??
-    activeProducts[0];
+    pickDefaultSpotlightProduct(activeProducts);
 
   const handleAssignSpotlight = async (nextSlug: string) => {
     setSavingSpotlight(true);
@@ -833,13 +1045,22 @@ export function ProductsManager() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setDrawer({ mode: "new" })}
-          className="inline-flex h-10 items-center gap-2 rounded-lg bg-ink px-4 text-xs font-medium text-white transition hover:bg-ink/85"
-        >
-          <HugeiconsIcon icon={Add01Icon} size={15} strokeWidth={1.8} /> Add product
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setBulkImportOpen(true)}
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-ink/15 bg-white px-4 text-xs font-medium text-ink transition hover:border-ink"
+          >
+            <HugeiconsIcon icon={ImageUploadIcon} size={15} strokeWidth={1.8} /> Import CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => setDrawer({ mode: "new" })}
+            className="inline-flex h-10 items-center gap-2 rounded-lg bg-ink px-4 text-xs font-medium text-white transition hover:bg-ink/85"
+          >
+            <HugeiconsIcon icon={Add01Icon} size={15} strokeWidth={1.8} /> Add product
+          </button>
+        </div>
       </div>
 
       {/* Product of the week selector */}
@@ -1154,7 +1375,10 @@ export function ProductsManager() {
                           <ActionTooltip label="Delete product">
                             <button
                               type="button"
-                              onClick={() => deleteProduct(p.slug)}
+                              onClick={() => {
+                                setDeleteError("");
+                                setPendingDeleteProduct(p);
+                              }}
                               aria-label={`Delete ${p.name}`}
                               className="flex size-8 items-center justify-center rounded-md border border-ink/12 text-ink/45 transition hover:border-red-600 hover:text-red-600"
                             >
@@ -1251,7 +1475,10 @@ export function ProductsManager() {
                   <ActionTooltip label="Delete product">
                     <button
                       type="button"
-                      onClick={() => deleteProduct(p.slug)}
+                      onClick={() => {
+                        setDeleteError("");
+                        setPendingDeleteProduct(p);
+                      }}
                       aria-label={`Delete ${p.name}`}
                       className="flex size-9 items-center justify-center rounded-lg border border-ink/12 text-ink/50 hover:text-red-600"
                     >
@@ -1310,7 +1537,6 @@ export function ProductsManager() {
               categories={categories}
               shades={shades}
               onAddShade={addShade}
-              onRemoveShade={removeShade}
               onSave={async (product) => {
                 await addProduct(product);
                 setDrawer({ mode: "closed" });
@@ -1327,7 +1553,6 @@ export function ProductsManager() {
               categories={categories}
               shades={shades}
               onAddShade={addShade}
-              onRemoveShade={removeShade}
               onSave={async (next) => {
                 await updateProduct(editingProduct.slug, next);
                 setDrawer({ mode: "closed" });
@@ -1337,6 +1562,90 @@ export function ProductsManager() {
           )}
         </div>
       </div>
+
+      {bulkImportOpen && (
+        <ProductBulkImportModal
+          open
+          onClose={() => setBulkImportOpen(false)}
+          products={products}
+          categories={categories}
+          shades={shades}
+          onBulkImport={bulkAddProducts}
+        />
+      )}
+
+      {pendingDeleteProduct && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-product-title"
+          onClick={() => {
+            if (!deletingProduct) {
+              setPendingDeleteProduct(null);
+              setDeleteError("");
+            }
+          }}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-ink/10 bg-white p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3">
+              <div className="relative aspect-3/4 w-10 shrink-0 overflow-hidden rounded-md border border-ink/10 bg-paper">
+                <ProductThumb
+                  src={pendingDeleteProduct.image}
+                  alt={pendingDeleteProduct.name}
+                  sizes="40px"
+                />
+              </div>
+              <div className="min-w-0">
+                <h2 id="delete-product-title" className="truncate text-base font-semibold text-ink">
+                  Delete &ldquo;{pendingDeleteProduct.name}&rdquo;?
+                </h2>
+                <p className="truncate font-mono text-[11px] text-ink/45">
+                  /{pendingDeleteProduct.slug}
+                </p>
+              </div>
+            </div>
+
+            <p className="mt-3 text-sm leading-relaxed text-ink/65">
+              This will permanently remove the product and its unused uploaded images from your store catalog.
+              {settings.productOfTheWeekSlug === pendingDeleteProduct.slug
+                ? " It will also clear the current Product of the week assignment."
+                : ""}
+            </p>
+
+            {deleteError && (
+              <p role="alert" className="mt-3 text-xs font-medium text-red-600">
+                {deleteError}
+              </p>
+            )}
+
+            <div className="mt-5 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={deletingProduct}
+                onClick={() => {
+                  setPendingDeleteProduct(null);
+                  setDeleteError("");
+                }}
+                className="h-9 rounded-lg border border-ink/15 px-4 text-xs font-medium text-ink/70 transition hover:border-ink/35 hover:text-ink disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingProduct}
+                onClick={() => void confirmDeleteProduct()}
+                className="h-9 rounded-lg bg-red-600 px-4 text-xs font-medium text-white transition hover:bg-red-700 disabled:opacity-50"
+              >
+                {deletingProduct ? "Deleting..." : "Delete product"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

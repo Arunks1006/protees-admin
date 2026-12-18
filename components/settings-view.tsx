@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Add01Icon, Cancel01Icon, CheckmarkCircle01Icon, WhatsappIcon } from "@hugeicons/core-free-icons";
 import { AdminCredentialsCard } from "@/components/admin-credentials-card";
@@ -67,10 +67,12 @@ function SettingsForm({
   settings,
   products,
   onSave,
+  fabricShadeCard,
 }: {
   settings: StoreSettings;
   products: AdminProduct[];
   onSave: (patch: Partial<StoreSettings>) => Promise<void> | void;
+  fabricShadeCard?: ReactNode;
 }) {
   const [form, setForm] = useState<StoreSettings>(settings);
   const [savingSection, setSavingSection] = useState<SectionKey | null>(null);
@@ -355,6 +357,8 @@ function SettingsForm({
         />
       </form>
 
+      {fabricShadeCard}
+
       <WhatsAppTemplatesSection
         value={{ ...DEFAULT_WHATSAPP_TEMPLATES, ...form.whatsappTemplates }}
         brandName={form.brandName}
@@ -372,6 +376,38 @@ function SettingsForm({
 export function SettingsView() {
   const { ready, settings, products, shades, addShade, removeShade, updateSettings } = useAdmin();
   const [showShadeCreator, setShowShadeCreator] = useState(false);
+  const [pendingRemoveShade, setPendingRemoveShade] = useState<{
+    name: string;
+    hex: string;
+    usageCount: number;
+  } | null>(null);
+  const [removingShade, setRemovingShade] = useState(false);
+  const [shadeError, setShadeError] = useState("");
+
+  const shadeUsageByName = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of products) {
+      const names = new Set([p.colour, ...p.swatches.map((s) => s.name)].filter(Boolean));
+      for (const name of names) {
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [products]);
+
+  const confirmRemoveShade = async () => {
+    if (!pendingRemoveShade || removingShade) return;
+    setRemovingShade(true);
+    setShadeError("");
+    try {
+      await removeShade(pendingRemoveShade.name);
+      setPendingRemoveShade(null);
+    } catch (err) {
+      setShadeError(err instanceof Error ? err.message : "Could not remove fabric shade.");
+    } finally {
+      setRemovingShade(false);
+    }
+  };
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -393,58 +429,125 @@ export function SettingsView() {
             settings={settings}
             products={products}
             onSave={updateSettings}
+            fabricShadeCard={
+              <div id="fabric-shades" className="rounded-xl border border-ink/8 bg-white p-6">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-semibold text-ink">Fabric shade card</h2>
+                    <p className="mt-0.5 text-xs text-ink/50">{shades.length} available fabric shades</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowShadeCreator((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded-md border border-ink/12 bg-white px-2.5 py-1 text-[11px] font-medium text-ink/75 transition hover:border-ink/35 hover:text-ink"
+                  >
+                    <HugeiconsIcon icon={Add01Icon} size={12} strokeWidth={2} />
+                    {showShadeCreator ? "Close" : "New color"}
+                  </button>
+                </div>
+                {showShadeCreator && (
+                  <ShadeCreator
+                    existingShades={shades}
+                    onAdd={(s) => {
+                      addShade(s);
+                      setShowShadeCreator(false);
+                    }}
+                    onCancel={() => setShowShadeCreator(false)}
+                  />
+                )}
+                {shadeError && (
+                  <p role="alert" className="mt-3 text-xs font-medium text-red-600">
+                    {shadeError}
+                  </p>
+                )}
+                <ul className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+                  {shades.map((s) => {
+                    const usageCount = shadeUsageByName.get(s.name) ?? 0;
+                    return (
+                      <li key={s.name} className="group flex items-center justify-between gap-2 rounded-lg border border-ink/8 bg-[#fafafa] px-2.5 py-2">
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <span className="size-3.5 shrink-0 rounded-full ring-1 ring-ink/15" style={{ background: s.hex }} />
+                          <span className="min-w-0">
+                            <span className="block truncate text-xs font-medium text-ink">{s.name}</span>
+                            <span className="block truncate text-[10px] text-ink/45">
+                              {usageCount === 0 ? "Unused" : `${usageCount} ${usageCount === 1 ? "product" : "products"}`}
+                            </span>
+                          </span>
+                        </span>
+                        {shades.length > 1 && (
+                          <ActionTooltip label={`Remove ${s.name}`}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShadeError("");
+                                setPendingRemoveShade({ name: s.name, hex: s.hex, usageCount });
+                              }}
+                              aria-label={`Remove ${s.name} color`}
+                              className="flex size-5 shrink-0 items-center justify-center rounded text-ink/35 transition hover:text-red-600 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+                            >
+                              <HugeiconsIcon icon={Cancel01Icon} size={12} strokeWidth={2} />
+                            </button>
+                          </ActionTooltip>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            }
           />
 
-          <div className="rounded-xl border border-ink/8 bg-white p-6">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-semibold text-ink">Fabric shade card</h2>
-                <p className="mt-0.5 text-xs text-ink/50">{shades.length} available fabric shades</p>
-              </div>
+          <AdminCredentialsCard />
+        </div>
+      )}
+
+      {pendingRemoveShade && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="remove-shade-title"
+          onClick={() => {
+            if (!removingShade) setPendingRemoveShade(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-ink/10 bg-white p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2.5">
+              <span
+                className="size-4 shrink-0 rounded-full ring-1 ring-ink/15"
+                style={{ background: pendingRemoveShade.hex }}
+              />
+              <h2 id="remove-shade-title" className="text-base font-semibold text-ink">
+                Remove &ldquo;{pendingRemoveShade.name}&rdquo;?
+              </h2>
+            </div>
+            <p className="mt-2 text-sm leading-relaxed text-ink/65">
+              {pendingRemoveShade.usageCount > 0
+                ? `${pendingRemoveShade.usageCount} ${pendingRemoveShade.usageCount === 1 ? "product currently uses" : "products currently use"} this shade. Removing it deletes it globally and reassigns affected products to another shade.`
+                : "This shade is unused. Removing it permanently deletes it from the global fabric shade card."}
+            </p>
+            <div className="mt-5 flex items-center justify-end gap-2.5">
               <button
                 type="button"
-                onClick={() => setShowShadeCreator((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-md border border-ink/12 bg-white px-2.5 py-1 text-[11px] font-medium text-ink/75 transition hover:border-ink/35 hover:text-ink"
+                disabled={removingShade}
+                onClick={() => setPendingRemoveShade(null)}
+                className="h-9 rounded-lg border border-ink/15 px-4 text-xs font-medium text-ink/70 transition hover:border-ink/35 hover:text-ink disabled:opacity-50"
               >
-                <HugeiconsIcon icon={Add01Icon} size={12} strokeWidth={2} />
-                {showShadeCreator ? "Close" : "New color"}
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={removingShade}
+                onClick={() => void confirmRemoveShade()}
+                className="h-9 rounded-lg bg-red-600 px-4 text-xs font-medium text-white transition hover:bg-red-700 disabled:opacity-50"
+              >
+                {removingShade ? "Removing..." : "Remove shade"}
               </button>
             </div>
-            {showShadeCreator && (
-              <ShadeCreator
-                existingShades={shades}
-                onAdd={(s) => {
-                  addShade(s);
-                  setShowShadeCreator(false);
-                }}
-                onCancel={() => setShowShadeCreator(false)}
-              />
-            )}
-            <ul className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
-              {shades.map((s) => (
-                <li key={s.name} className="group flex items-center justify-between gap-2 rounded-lg border border-ink/8 bg-[#fafafa] px-2.5 py-2">
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <span className="size-3.5 shrink-0 rounded-full ring-1 ring-ink/15" style={{ background: s.hex }} />
-                    <span className="min-w-0 truncate text-xs font-medium text-ink">{s.name}</span>
-                  </span>
-                  {shades.length > 1 && (
-                    <ActionTooltip label={`Remove ${s.name}`}>
-                      <button
-                        type="button"
-                        onClick={() => removeShade(s.name)}
-                        aria-label={`Remove ${s.name} color`}
-                        className="flex size-5 shrink-0 items-center justify-center rounded text-ink/35 transition hover:text-red-600 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
-                      >
-                        <HugeiconsIcon icon={Cancel01Icon} size={12} strokeWidth={2} />
-                      </button>
-                    </ActionTooltip>
-                  )}
-                </li>
-              ))}
-            </ul>
           </div>
-
-          <AdminCredentialsCard />
         </div>
       )}
     </div>

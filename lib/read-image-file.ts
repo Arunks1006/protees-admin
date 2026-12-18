@@ -1,3 +1,5 @@
+import { apiUrl } from "./api";
+
 const IMAGE_EXT_RE =
   /\.(apng|avif|bmp|cr2|cur|dng|gif|heic|heif|ico|jfif|jpe?g|nef|pjp|pjpeg|png|psd|raw|svg|tga|tif|tiff|webp|xbm)$/i;
 
@@ -71,11 +73,15 @@ function resolveFormatLabel(file: File): string {
   return sub ? sub.toUpperCase() : "IMAGE";
 }
 
-export async function uploadProductImages(files: File[]): Promise<UploadedImageResult[]> {
+export async function uploadProductImages(
+  files: File[],
+): Promise<UploadedImageResult[]> {
   if (files.length === 0) return [];
   for (const file of files) {
     if (!isImageFile(file)) {
-      throw new Error("Please choose an image file (PNG, JPG, WebP, AVIF, SVG, or GIF).");
+      throw new Error(
+        "Please choose an image file (PNG, JPG, WebP, AVIF, SVG, or GIF).",
+      );
     }
   }
 
@@ -98,12 +104,14 @@ export async function uploadProductImages(files: File[]): Promise<UploadedImageR
   if (!res.ok || !payload.files) {
     const errMsg =
       (typeof payload.message === "string" && payload.message) ||
-      (typeof payload.error === "string" ? payload.error : payload.error?.message) ||
+      (typeof payload.error === "string"
+        ? payload.error
+        : payload.error?.message) ||
       "Could not upload image files.";
     throw new Error(errMsg);
   }
 
-  const apiOrigin = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000").replace(/\/+$/, "");
+  const apiOrigin = apiUrl.replace(/\/+$/, "");
   return payload.files.map((uploaded, idx) => {
     const sourceFile = files[idx];
     const absoluteUrl = uploaded.url.startsWith("http")
@@ -120,7 +128,9 @@ export async function uploadProductImages(files: File[]): Promise<UploadedImageR
 
 export async function readImageFile(file: File): Promise<UploadedImageResult> {
   if (!isImageFile(file)) {
-    throw new Error("Please choose an image file (PNG, JPG, WebP, AVIF, SVG, GIF, HEIC, BMP, TIFF, etc.).");
+    throw new Error(
+      "Please choose an image file (PNG, JPG, WebP, AVIF, SVG, GIF, HEIC, BMP, TIFF, etc.).",
+    );
   }
 
   let dataUrl = await readAsDataUrl(file);
@@ -141,4 +151,82 @@ export async function readImageFile(file: File): Promise<UploadedImageResult> {
     format: resolveFormatLabel(file),
     sizeLabel: formatBytes(file.size),
   };
+}
+
+const NON_IMAGE_URL_EXT_RE =
+  /\.(html?|php|aspx?|jsp|pdf|txt|csv|json|xml|zip|rar|7z|tar|gz|exe|msi|dmg|mp4|mov|avi|webm|mkv|mp3|wav|ogg|doc|docx|xls|xlsx|ppt|pptx|js|mjs|css|woff2?)$/i;
+
+export async function verifyImageLink(rawUrl: string): Promise<string> {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    throw new Error("Please paste an image URL.");
+  }
+  if (/\s/.test(trimmed)) {
+    throw new Error("Image link cannot contain spaces.");
+  }
+
+  let candidate = trimmed;
+  if (trimmed.startsWith("/storage/") || trimmed.startsWith("/uploads/")) {
+    const apiOrigin = apiUrl.replace(/\/+$/, "");
+    candidate = `${apiOrigin}${trimmed}`;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new Error("Invalid URL format. Enter a full link starting with https:// or http://.");
+  }
+
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error("Only http:// or https:// image links are allowed.");
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("Image link must not contain embedded credentials.");
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!host || (!host.includes(".") && host !== "localhost")) {
+    throw new Error("Please enter a valid domain name in the image URL.");
+  }
+  if (NON_IMAGE_URL_EXT_RE.test(parsed.pathname)) {
+    throw new Error("This URL does not point to an image file. Paste a direct image link (PNG, JPG, WebP, etc.).");
+  }
+
+  const normalizedUrl = parsed.toString();
+
+  await new Promise<void>((resolve, reject) => {
+    const img = new window.Image();
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      img.src = "";
+      reject(new Error("Image link took too long to load. Verify the link or upload the image directly."));
+    }, 10000);
+
+    img.referrerPolicy = "no-referrer";
+    img.onload = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      if (img.naturalWidth < 2 || img.naturalHeight < 2) {
+        reject(new Error("The link did not return a valid product image."));
+        return;
+      }
+      resolve();
+    };
+    img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      reject(
+        new Error(
+          "Could not load an image from this URL. Make sure it is a direct, public image link (not a webpage).",
+        ),
+      );
+    };
+    img.src = normalizedUrl;
+  });
+
+  return normalizedUrl;
 }

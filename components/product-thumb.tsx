@@ -27,7 +27,8 @@ export function ProductThumb({
     );
   }
 
-  const isLocalUpload = src.startsWith("data:") || src.startsWith("blob:");
+  const isUnoptimized =
+    src.startsWith("data:") || src.startsWith("blob:") || /^https?:\/\//i.test(src);
 
   return (
     <Image
@@ -35,7 +36,7 @@ export function ProductThumb({
       alt={alt}
       fill
       sizes={sizes}
-      unoptimized={isLocalUpload}
+      unoptimized={isUnoptimized}
       onError={() => setFailedSrc(src)}
       className={className}
     />

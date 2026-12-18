@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Instrument_Serif, Manrope } from "next/font/google";
 import "./globals.css";
@@ -27,9 +28,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en" suppressHydrationWarning className={`${instrument.variable} ${manrope.variable} h-full antialiased`}>
       <body suppressHydrationWarning className="min-h-full font-sans">
         <TooltipProvider>
-          <AdminProvider>
-            <AdminShell>{children}</AdminShell>
-          </AdminProvider>
+          <Suspense fallback={<div className="min-h-screen bg-[#fafafa]" />}>
+            <AdminProvider>
+              <AdminShell>{children}</AdminShell>
+            </AdminProvider>
+          </Suspense>
         </TooltipProvider>
       </body>
     </html>

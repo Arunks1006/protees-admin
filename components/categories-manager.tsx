@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
@@ -31,7 +31,26 @@ export function CategoriesManager() {
   const [editImage, setEditImage] = useState("");
   const [uploadingImage, setUploadingImage] = useState(false);
   const [bannerError, setBannerError] = useState("");
+  const [pendingDeleteCategory, setPendingDeleteCategory] = useState<{
+    category: AdminCategory;
+    productCount: number;
+    previewImage?: string;
+  } | null>(null);
+  const [deletingCategory, setDeletingCategory] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const editFileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!pendingDeleteCategory) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !deletingCategory) {
+        setPendingDeleteCategory(null);
+        setDeleteError("");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pendingDeleteCategory, deletingCategory]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -77,14 +96,23 @@ export function CategoriesManager() {
     setBannerError("");
   };
 
-  const handleDelete = async (handle: string) => {
-    const res = await deleteCategory(handle);
-    if (!res.ok) {
-      setBannerError(res.error ?? "Could not delete category.");
-      return;
+  const confirmDeleteCategory = async () => {
+    if (!pendingDeleteCategory || deletingCategory) return;
+    setDeletingCategory(true);
+    setDeleteError("");
+    const targetHandle = pendingDeleteCategory.category.handle;
+    try {
+      const res = await deleteCategory(targetHandle);
+      if (!res.ok) {
+        setDeleteError(res.error ?? "Could not delete category.");
+        return;
+      }
+      if (editingHandle === targetHandle) setEditingHandle(null);
+      setBannerError("");
+      setPendingDeleteCategory(null);
+    } finally {
+      setDeletingCategory(false);
     }
-    if (editingHandle === handle) setEditingHandle(null);
-    setBannerError("");
   };
 
   return (
@@ -333,7 +361,15 @@ export function CategoriesManager() {
                               <ActionTooltip label="Delete category">
                                 <button
                                   type="button"
-                                  onClick={() => handleDelete(cat.handle)}
+                                  onClick={() => {
+                                    setDeleteError("");
+                                    setBannerError("");
+                                    setPendingDeleteCategory({
+                                      category: cat,
+                                      productCount,
+                                      previewImage,
+                                    });
+                                  }}
                                   aria-label={`Delete ${cat.title}`}
                                   className="flex size-8 items-center justify-center rounded-md border border-ink/12 text-ink/45 transition hover:border-red-600 hover:text-red-600"
                                 >
@@ -349,6 +385,84 @@ export function CategoriesManager() {
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {pendingDeleteCategory && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-category-title"
+          onClick={() => {
+            if (!deletingCategory) {
+              setPendingDeleteCategory(null);
+              setDeleteError("");
+            }
+          }}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-ink/10 bg-white p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3">
+              {pendingDeleteCategory.previewImage ? (
+                <div className="relative size-10 shrink-0 overflow-hidden rounded-md border border-ink/10 bg-paper">
+                  <ProductThumb
+                    src={pendingDeleteCategory.previewImage}
+                    alt={pendingDeleteCategory.category.title}
+                    sizes="40px"
+                  />
+                </div>
+              ) : (
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-md border border-ink/10 bg-[#fafafa] text-[10px] font-semibold uppercase text-ink/40">
+                  {pendingDeleteCategory.category.title.slice(0, 2)}
+                </span>
+              )}
+              <div className="min-w-0">
+                <h2 id="delete-category-title" className="truncate text-base font-semibold text-ink">
+                  Delete &ldquo;{pendingDeleteCategory.category.title}&rdquo;?
+                </h2>
+                <p className="truncate font-mono text-[11px] text-ink/45">
+                  /{pendingDeleteCategory.category.handle}
+                </p>
+              </div>
+            </div>
+
+            <p className="mt-3 text-sm leading-relaxed text-ink/65">
+              {pendingDeleteCategory.productCount > 0
+                ? `${pendingDeleteCategory.productCount} ${pendingDeleteCategory.productCount === 1 ? "product is" : "products are"} assigned to this category. Move or delete those products before deleting it.`
+                : "This will permanently remove the category and any unused category image from your storefront."}
+            </p>
+
+            {deleteError && (
+              <p role="alert" className="mt-3 text-xs font-medium text-red-600">
+                {deleteError}
+              </p>
+            )}
+
+            <div className="mt-5 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={deletingCategory}
+                onClick={() => {
+                  setPendingDeleteCategory(null);
+                  setDeleteError("");
+                }}
+                className="h-9 rounded-lg border border-ink/15 px-4 text-xs font-medium text-ink/70 transition hover:border-ink/35 hover:text-ink disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingCategory}
+                onClick={() => void confirmDeleteCategory()}
+                className="h-9 rounded-lg bg-red-600 px-4 text-xs font-medium text-white transition hover:bg-red-700 disabled:opacity-50"
+              >
+                {deletingCategory ? "Deleting..." : "Delete category"}
+              </button>
+            </div>
           </div>
         </div>
       )}

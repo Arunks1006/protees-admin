@@ -1,3 +1,6 @@
+export const PRODUCT_SIZES = ["S", "M", "L", "XL", "XXL", "3XL"] as const;
+export type ProductSize = (typeof PRODUCT_SIZES)[number];
+
 export type Swatch = { name: string; hex: string };
 
 export type AdminProduct = {
@@ -11,6 +14,7 @@ export type AdminProduct = {
   image: string;
   images?: string[];
   swatches: Swatch[];
+  sizes?: ProductSize[];
   rating: number;
   reviews: number;
   label?: string;
@@ -19,7 +23,27 @@ export type AdminProduct = {
   fabric: string;
   fit: "Oversized" | "Classic" | "Relaxed";
   active: boolean;
+  createdAt?: string;
 };
+
+export function pickDefaultSpotlightProduct(products: AdminProduct[]): AdminProduct | undefined {
+  const active = products.filter((p) => p.active);
+  if (active.length === 0) return undefined;
+
+  let oldest = active[0];
+  let oldestTs = oldest.createdAt ? Date.parse(oldest.createdAt) : Number.NaN;
+
+  for (let i = 1; i < active.length; i++) {
+    const candidate = active[i];
+    const ts = candidate.createdAt ? Date.parse(candidate.createdAt) : Number.NaN;
+    if (Number.isFinite(ts) && (!Number.isFinite(oldestTs) || ts < oldestTs)) {
+      oldest = candidate;
+      oldestTs = ts;
+    }
+  }
+
+  return oldest;
+}
 
 export type AdminCategory = {
   handle: string;
@@ -179,16 +203,57 @@ export const HERO_DEFAULT_SLIDES: HeroSlide[] = [
   },
 ];
 
+export type OrderLineItem = {
+  slug: string;
+  name: string;
+  colour: string;
+  size: string;
+  qty: number;
+  price: number;
+  lineTotal: number;
+  image?: string;
+};
+
+export type OrderTrackingInfo = {
+  courier?: string;
+  trackingNumber?: string;
+  trackingUrl?: string;
+};
+
+export type OrderStatus = "Enquiry" | "Confirmed" | "Delivered" | "Cancelled";
+
+export type OrderStatusHistoryEntry = {
+  status: OrderStatus;
+  at: string;
+  note?: string;
+  updatedBy?: string;
+};
+
 export type RecentWhatsAppOrder = {
   id: string;
   customer: string;
   phone?: string;
+  email?: string;
+  recipient?: string;
+  addressLabel?: string;
+  addressPhone?: string;
   city: string;
+  addressSummary?: string;
   itemsSummary: string;
+  items?: OrderLineItem[];
+  subtotal?: number;
+  shipping?: number;
   total: number;
   payment: "Cash on Delivery" | "UPI on WhatsApp";
-  status: "Confirmed" | "Dispatched" | "Pending Chat" | "Delivered" | "Cancelled" | "Expired";
+  status: OrderStatus;
+  statusHistory?: OrderStatusHistoryEntry[];
+  note?: string;
+  tracking?: OrderTrackingInfo;
   date: string;
+  createdAt?: string;
+  confirmedAt?: string;
+  updatedAt?: string;
+  expiresAt?: string;
 };
 
 const CDN = "https://kelvo.in/cdn/shop/files";
@@ -416,7 +481,7 @@ export const RECENT_ORDERS: RecentWhatsAppOrder[] = [
     itemsSummary: "Supima Classic Tee (M) × 2",
     total: 1798,
     payment: "Cash on Delivery",
-    status: "Dispatched",
+    status: "Confirmed",
     date: "Today, 10:40 AM",
   },
   {
@@ -426,7 +491,7 @@ export const RECENT_ORDERS: RecentWhatsAppOrder[] = [
     itemsSummary: "Essential Crew Tee (XL) × 1",
     total: 878,
     payment: "Cash on Delivery",
-    status: "Pending Chat",
+    status: "Enquiry",
     date: "Yesterday, 6:50 PM",
   },
   {
@@ -436,7 +501,7 @@ export const RECENT_ORDERS: RecentWhatsAppOrder[] = [
     itemsSummary: "Heavyweight Oversized Tee (XXL) × 1, Signature Drop Shoulder Tee (XL) × 1",
     total: 2098,
     payment: "UPI on WhatsApp",
-    status: "Dispatched",
+    status: "Delivered",
     date: "Yesterday, 3:20 PM",
   },
 ];

@@ -8,10 +8,12 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   images: {
-    // Allow product photos hosted on kelvo.in and local protees-backend uploads.
+    // Allow product photos hosted on external HTTPS CDNs and local protees-backend storage.
     dangerouslyAllowLocalIP: true,
     remotePatterns: [
-      { protocol: "https", hostname: "kelvo.in", pathname: "/cdn/shop/files/**", search: "" },
+      { protocol: "https", hostname: "**" },
+      { protocol: "http", hostname: "localhost", port: "4000", pathname: "/storage/**", search: "" },
+      { protocol: "http", hostname: "127.0.0.1", port: "4000", pathname: "/storage/**", search: "" },
       { protocol: "http", hostname: "localhost", port: "4000", pathname: "/uploads/**", search: "" },
       { protocol: "http", hostname: "127.0.0.1", port: "4000", pathname: "/uploads/**", search: "" },
     ],
